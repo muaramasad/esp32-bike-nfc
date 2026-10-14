@@ -16,11 +16,15 @@
     enroll  -> register a new card (tap it within 30 seconds)
     list    -> show all registered cards
     clear   -> delete all registered cards
+
+  Bluetooth commands (newline):
+    PING, STATUS, LIST, ENROLL, CANCEL
 */
 
 #include <Wire.h>
 #include <Adafruit_PN532.h>
 #include <Preferences.h>
+#include <BluetoothSerial.h>
 
 // ---------- Pins ----------
 const int RELAY_PIN  = 23;
@@ -44,12 +48,19 @@ struct Card {
   uint8_t uidBytes[7];
 };
 
+enum RegisterCardResult {
+  REGISTER_OK,
+  REGISTER_DUPLICATE,
+  REGISTER_FULL
+};
+
 Card registeredCards[MAX_CARDS];
 int  registeredCardCount = 0;
 
 // ---------- Objects ----------
 Adafruit_PN532 nfc(-1, -1, &Wire);   // no IRQ / RESET pins wired
 Preferences flashStorage;
+BluetoothSerial bluetoothSerial;
 
 // ---------- NFC state ----------
 bool nfcIsReady = false;
@@ -66,6 +77,10 @@ unsigned long relayOffTime = 0;       // when the relay must turn OFF
 // ---------- Enroll state ----------
 bool isEnrolling = false;
 unsigned long enrollEndTime = 0;      // when enroll mode gives up
+
+// ---------- Bluetooth state ----------
+String bluetoothInputLine = "";
+const char *BLUETOOTH_DEVICE_NAME = "honda-beat-secure-BT";
 
 
 // ====================================================
@@ -165,6 +180,29 @@ void printUid(const uint8_t *uid, uint8_t uidLength) {
   }
 }
 
+// Print a card UID as compact uppercase hex, e.g. "6BC4AA55"
+void printUidCompactHex(Stream &output, const uint8_t *uid, uint8_t uidLength) {
+  for (uint8_t i = 0; i < uidLength; i++) {
+    if (uid[i] < 0x10) {
+      output.print("0");
+    }
+    output.print(uid[i], HEX);
+  }
+}
+
+// Start enroll mode. The next tapped card will be saved.
+void startEnrollMode() {
+  relayOff();
+  relayIsOnTimerRunning = false;
+  isEnrolling = true;
+  enrollEndTime = millis() + ENROLL_TIMEOUT_MS;
+}
+
+// Stop enroll mode without saving a card.
+void cancelEnrollMode() {
+  isEnrolling = false;
+}
+
 
 // ====================================================
 // NFC
@@ -184,17 +222,17 @@ bool startNfcReader() {
 }
 
 // Add a new card to the list (used in enroll mode)
-void registerNewCard(const uint8_t *uid, uint8_t uidLength) {
+RegisterCardResult registerNewCard(const uint8_t *uid, uint8_t uidLength) {
   if (findCardIndex(uid, uidLength) >= 0) {
     Serial.println("-> already registered");
     beepThreeTimes();
-    return;
+    return REGISTER_DUPLICATE;
   }
 
   if (registeredCardCount >= MAX_CARDS) {
     Serial.println("-> card list is full");
     beepThreeTimes();
-    return;
+    return REGISTER_FULL;
   }
 
   memset(&registeredCards[registeredCardCount], 0, sizeof(Card));
@@ -205,6 +243,7 @@ void registerNewCard(const uint8_t *uid, uint8_t uidLength) {
   saveCardsToFlash();
   Serial.println("-> registered");
   beepOnce();
+  return REGISTER_OK;
 }
 
 // Decide what to do when a card is tapped
@@ -215,7 +254,16 @@ void handleCardTap(const uint8_t *uid, uint8_t uidLength) {
   // Enroll mode: the tapped card is added to the list
   if (isEnrolling) {
     isEnrolling = false;
-    registerNewCard(uid, uidLength);
+    RegisterCardResult result = registerNewCard(uid, uidLength);
+    if (result == REGISTER_OK) {
+      bluetoothSerial.print("EVT ENROLL OK ");
+      printUidCompactHex(bluetoothSerial, uid, uidLength);
+      bluetoothSerial.println();
+    } else if (result == REGISTER_DUPLICATE) {
+      bluetoothSerial.println("EVT ENROLL DUPLICATE");
+    } else if (result == REGISTER_FULL) {
+      bluetoothSerial.println("EVT ENROLL FULL");
+    }
     return;
   }
 
@@ -288,8 +336,109 @@ void checkTimers() {
   }
 
   if (isEnrolling && (long)(now - enrollEndTime) >= 0) {
-    isEnrolling = false;
+    cancelEnrollMode();
     Serial.println("Enroll timeout");
+    bluetoothSerial.println("EVT ENROLL TIMEOUT");
+  }
+}
+
+// ====================================================
+// Bluetooth commands (read-only)
+// ====================================================
+
+// Send current status over Bluetooth
+void sendBluetoothStatus() {
+  unsigned long now = millis();
+  unsigned long remainingArmedTimeMs = 0;
+
+  if (relayIsOnTimerRunning && (long)(relayOffTime - now) > 0) {
+    remainingArmedTimeMs = relayOffTime - now;
+  }
+
+  bluetoothSerial.print("OK STATUS ");
+  bluetoothSerial.print("RELAY=");
+  bluetoothSerial.print(relayIsOnTimerRunning ? "ON" : "OFF");
+  bluetoothSerial.print(" NFC=");
+  bluetoothSerial.print(nfcIsReady ? "READY" : "NOT_READY");
+  bluetoothSerial.print(" ENROLL=");
+  bluetoothSerial.print(isEnrolling ? "ON" : "OFF");
+  bluetoothSerial.print(" CARDS=");
+  bluetoothSerial.print(registeredCardCount);
+  bluetoothSerial.print(" ARMED_MS=");
+  bluetoothSerial.println(remainingArmedTimeMs);
+}
+
+// Send card list over Bluetooth
+void sendBluetoothCardList() {
+  bluetoothSerial.print("OK LIST ");
+  bluetoothSerial.println(registeredCardCount);
+
+  for (int i = 0; i < registeredCardCount; i++) {
+    bluetoothSerial.print("CARD ");
+    printUidCompactHex(bluetoothSerial, registeredCards[i].uidBytes, registeredCards[i].uidLength);
+    bluetoothSerial.println();
+  }
+
+  bluetoothSerial.println("END LIST");
+}
+
+// Handle one Bluetooth line command: PING, STATUS, LIST, ENROLL, CANCEL
+void handleBluetoothCommand(String commandLine) {
+  commandLine.trim();
+  if (commandLine.length() == 0) {
+    return;
+  }
+
+  String upperCommand = commandLine;
+  upperCommand.toUpperCase();
+
+  if (upperCommand == "PING") {
+    bluetoothSerial.println("OK PING");
+  } else if (upperCommand == "STATUS") {
+    sendBluetoothStatus();
+  } else if (upperCommand == "LIST") {
+    sendBluetoothCardList();
+  } else if (upperCommand == "ENROLL") {
+    if (!nfcIsReady) {
+      bluetoothSerial.println("ERR NFC_NOT_READY");
+      return;
+    }
+    if (isEnrolling) {
+      bluetoothSerial.println("ERR ENROLL_ALREADY_ACTIVE");
+      return;
+    }
+    startEnrollMode();
+    bluetoothSerial.println("OK ENROLL 30");
+  } else if (upperCommand == "CANCEL") {
+    if (!isEnrolling) {
+      bluetoothSerial.println("ERR NOT_ENROLLING");
+      return;
+    }
+    cancelEnrollMode();
+    bluetoothSerial.println("OK CANCEL");
+  } else {
+    bluetoothSerial.println("ERR UNKNOWN_CMD");
+  }
+}
+
+// Read Bluetooth lines and process commands
+void checkBluetooth() {
+  while (bluetoothSerial.available()) {
+    char incomingChar = (char)bluetoothSerial.read();
+
+    if (incomingChar == '\r') {
+      continue;
+    }
+
+    if (incomingChar == '\n') {
+      handleBluetoothCommand(bluetoothInputLine);
+      bluetoothInputLine = "";
+      continue;
+    }
+
+    if (bluetoothInputLine.length() < 128) {
+      bluetoothInputLine += incomingChar;
+    }
   }
 }
 
@@ -308,10 +457,7 @@ void handleSerialCommand(String command) {
       Serial.println("NFC reader not ready");
       return;
     }
-    relayOff();
-    relayIsOnTimerRunning = false;
-    isEnrolling = true;
-    enrollEndTime = millis() + ENROLL_TIMEOUT_MS;
+    startEnrollMode();
     Serial.println("Tap the new card within 30 seconds...");
 
   } else if (command == "list") {
@@ -369,6 +515,8 @@ void setup() {
   Wire.begin(PN532_SDA, PN532_SCL);
   Wire.setClock(100000);   // stable I2C speed
 
+  bluetoothSerial.begin(BLUETOOTH_DEVICE_NAME);
+
   nfcIsReady = startNfcReader();
   nextNfcRetryTime = millis() + NFC_RETRY_INTERVAL_MS;
 
@@ -384,11 +532,14 @@ void setup() {
     Serial.println("No cards yet: type 'enroll' and tap a card.");
   }
   Serial.println("Commands: enroll, list, clear");
+  Serial.print("Bluetooth SPP ready: ");
+  Serial.println(BLUETOOTH_DEVICE_NAME);
 }
 
 // Runs again and again after setup()
 void loop() {
   checkNfcReader();
   checkTimers();
+  checkBluetooth();
   checkSerial();
 }
