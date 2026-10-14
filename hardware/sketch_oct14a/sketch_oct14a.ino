@@ -37,6 +37,7 @@ const unsigned long RELAY_ON_DURATION_MS    = 10000;  // how long the relay stay
 const unsigned long ENROLL_TIMEOUT_MS       = 30000;  // how long we wait for a new card in enroll mode
 const unsigned long SAME_CARD_IGNORE_MS     = 800;    // a card held on the reader counts as one tap
 const unsigned long NFC_RETRY_INTERVAL_MS   = 5000;   // how often we retry if the PN532 was not found
+const unsigned long ENROLL_PATTERN_GAP_MS   = 300;
 const int           MAX_CARDS               = 20;
 
 const int PWM_RESOLUTION_BITS = 8;
@@ -77,6 +78,7 @@ unsigned long relayOffTime = 0;       // when the relay must turn OFF
 // ---------- Enroll state ----------
 bool isEnrolling = false;
 unsigned long enrollEndTime = 0;      // when enroll mode gives up
+unsigned long nextEnrollBeepTime = 0;
 
 // ---------- Bluetooth state ----------
 String bluetoothInputLine = "";
@@ -112,7 +114,7 @@ void buzzerPlain() {
   ledcWrite(BUZZER_PIN, 0);
 }
 
-// One beep: buzzer ON for onMs, then silent for offMs (blocks while it plays)
+// Play one plain LOW-driven beep, then leave the buzzer silent for offMs.
 void beepMs(int onMs, int offMs = 100) {
   buzzerPlain();
   delay(onMs);
@@ -130,6 +132,28 @@ void beepThreeTimes() {
   beepMs(150, 120);
   beepMs(150, 120);
   beepMs(150, 0);
+}
+
+// waiting beeps
+void beepWaiting() {
+  beepMs(500, 500);
+  beepMs(500, 500);
+  beepMs(500, 0);
+}
+
+// Repeat the three-beep enrollment pattern with a 300 ms pause between patterns.
+void updateEnrollBeep() {
+  if (!isEnrolling) {
+    return;
+  }
+
+  unsigned long now = millis();
+  if ((long)(now - nextEnrollBeepTime) < 0) {
+    return;
+  }
+
+  beepWaiting();
+  nextEnrollBeepTime = millis() + ENROLL_PATTERN_GAP_MS;
 }
 
 
@@ -196,6 +220,7 @@ void startEnrollMode() {
   relayIsOnTimerRunning = false;
   isEnrolling = true;
   enrollEndTime = millis() + ENROLL_TIMEOUT_MS;
+  nextEnrollBeepTime = millis();
 }
 
 // Stop enroll mode without saving a card.
@@ -242,6 +267,7 @@ RegisterCardResult registerNewCard(const uint8_t *uid, uint8_t uidLength) {
 
   saveCardsToFlash();
   Serial.println("-> registered");
+  beepOnce();
   beepOnce();
   return REGISTER_OK;
 }
@@ -542,4 +568,5 @@ void loop() {
   checkTimers();
   checkBluetooth();
   checkSerial();
+  updateEnrollBeep();
 }
