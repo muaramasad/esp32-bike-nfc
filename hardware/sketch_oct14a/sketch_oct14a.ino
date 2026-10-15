@@ -36,10 +36,10 @@ const int BUZZER_PIN = 19;
 
 // ---------- Settings ----------
 const unsigned long RELAY_ON_DURATION_MS    = 10000;  // how long the relay stays ON after a valid card
-const unsigned long ENROLL_TIMEOUT_MS       = 30000;  // how long we wait for a new card in enroll mode
+const unsigned long ENROLL_TIMEOUT_MS       = 15000;  // how long we wait for a new card in enroll mode
 const unsigned long SAME_CARD_IGNORE_MS     = 800;    // a card held on the reader counts as one tap
 const unsigned long NFC_RETRY_INTERVAL_MS   = 5000;   // how often we retry if the PN532 was not found
-const unsigned long ENROLL_PATTERN_GAP_MS   = 300;
+const unsigned long ENROLL_PATTERN_GAP_MS   = 500;
 const unsigned long BLUETOOTH_SESSION_TIMEOUT_MS = 300000;
 const unsigned long BLUETOOTH_CHALLENGE_TIMEOUT_MS = 30000;
 const unsigned long BLUETOOTH_REAUTH_TIMEOUT_MS = 60000;

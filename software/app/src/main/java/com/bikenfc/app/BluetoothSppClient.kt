@@ -30,9 +30,17 @@ internal class BluetoothSppClient(
 
     @Throws(IOException::class)
     fun connect(device: BluetoothDevice) {
-        val newSocket = device.createRfcommSocketToServiceRecord(serialPortUuid)
+        val newSocket = try {
+            device.createRfcommSocketToServiceRecord(serialPortUuid)
+        } catch (exception: SecurityException) {
+            throw IOException("Bluetooth permission missing: ${exception.message}", exception)
+        }
         socket = newSocket
-        newSocket.connect()
+        try {
+            newSocket.connect()
+        } catch (exception: SecurityException) {
+            throw IOException("Bluetooth permission missing: ${exception.message}", exception)
+        }
         input = BufferedInputStream(newSocket.inputStream)
         output = BufferedOutputStream(newSocket.outputStream)
         Thread(::readLoop, "esp32-spp-reader").apply {
@@ -88,8 +96,13 @@ internal class BluetoothSppClient(
                 if (next < 0) break
                 if (next == '\r'.code) continue
                 if (next == '\n'.code) {
-                    responseQueue.put(lineBuffer.toString())
+                    val line = lineBuffer.toString()
                     lineBuffer.setLength(0)
+                    if (line.startsWith("EVT ")) {
+                        onEvent(line)
+                    } else {
+                        responseQueue.put(line)
+                    }
                 } else if (lineBuffer.length < MAX_LINE_LENGTH) {
                     lineBuffer.append(next.toChar())
                 } else {
