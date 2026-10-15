@@ -1,0 +1,7 @@
+com.bikenfc.app-pngs-0 C:\Development\esp32-bike-nfc\software\app\build\generated\res\pngs\debug
+com.bikenfc.app-resValues-1 C:\Development\esp32-bike-nfc\software\app\build\generated\res\resValues\debug
+com.bikenfc.app-packageDebugResources-2 C:\Development\esp32-bike-nfc\software\app\build\intermediates\incremental\debug\packageDebugResources\merged.dir
+com.bikenfc.app-packageDebugResources-3 C:\Development\esp32-bike-nfc\software\app\build\intermediates\incremental\debug\packageDebugResources\stripped.dir
+com.bikenfc.app-debug-4 C:\Development\esp32-bike-nfc\software\app\build\intermediates\merged_res\debug\mergeDebugResources
+com.bikenfc.app-debug-5 C:\Development\esp32-bike-nfc\software\app\src\debug\res
+com.bikenfc.app-main-6 C:\Development\esp32-bike-nfc\software\app\src\main\res

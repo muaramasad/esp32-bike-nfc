@@ -1,0 +1,72 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.bikenfc.app"
+4    android:versionCode="1"
+5    android:versionName="0.1.0" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="35" />
+10
+11    <uses-feature
+11-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:3:5-87
+12        android:name="android.hardware.bluetooth"
+12-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:3:19-60
+13        android:required="true" />
+13-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:3:61-84
+14
+15    <uses-permission
+15-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:5:5-95
+16        android:name="android.permission.BLUETOOTH"
+16-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:5:22-65
+17        android:maxSdkVersion="30" />
+17-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:5:66-92
+18    <uses-permission
+18-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:6:5-101
+19        android:name="android.permission.BLUETOOTH_ADMIN"
+19-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:6:22-71
+20        android:maxSdkVersion="30" />
+20-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:6:72-98
+21    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+21-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:7:5-76
+21-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:7:22-73
+22    <uses-permission
+22-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:8:5-11:31
+23        android:name="android.permission.BLUETOOTH_SCAN"
+23-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:9:9-57
+24        android:usesPermissionFlags="neverForLocation" />
+24-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:10:9-55
+25
+26    <application
+26-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:13:5-26:19
+27        android:allowBackup="false"
+27-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:14:9-36
+28        android:debuggable="true"
+29        android:extractNativeLibs="false"
+30        android:label="Honda Beat Secure"
+30-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:15:9-42
+31        android:testOnly="true"
+32        android:theme="@android:style/Theme.Material.Light.NoActionBar" >
+32-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:16:9-72
+33        <activity
+33-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:17:9-25:20
+34            android:name="com.bikenfc.app.MainActivity"
+34-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:18:13-41
+35            android:configChanges="orientation|screenSize"
+35-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:19:13-59
+36            android:exported="true" >
+36-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:20:13-36
+37            <intent-filter>
+37-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:21:13-24:29
+38                <action android:name="android.intent.action.MAIN" />
+38-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:22:17-69
+38-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:22:25-66
+39
+40                <category android:name="android.intent.category.LAUNCHER" />
+40-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:23:17-77
+40-->C:\Development\esp32-bike-nfc\software\app\src\main\AndroidManifest.xml:23:27-74
+41            </intent-filter>
+42        </activity>
+43    </application>
+44
+45</manifest>

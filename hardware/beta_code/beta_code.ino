@@ -237,28 +237,16 @@ bool hexToBytes(const String &hexText, uint8_t *bytes, size_t byteCount) {
 
 // Derive a stored password hash with PBKDF2-HMAC-SHA256.
 bool derivePasswordHash(const char *password, const uint8_t *salt, uint8_t *result) {
-  const mbedtls_md_info_t *hashInfo = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-  if (hashInfo == nullptr) {
-    return false;
-  }
-
-  mbedtls_md_context_t context;
-  mbedtls_md_init(&context);
-  int resultCode = mbedtls_md_setup(&context, hashInfo, 1);
-  if (resultCode == 0) {
-    resultCode = mbedtls_pkcs5_pbkdf2_hmac(
-      &context,
-      (const unsigned char *)password,
-      strlen(password),
-      salt,
-      PASSWORD_SALT_LENGTH,
-      PASSWORD_HASH_ITERATIONS,
-      PASSWORD_HASH_LENGTH,
-      result
-    );
-  }
-  mbedtls_md_free(&context);
-  return resultCode == 0;
+  return mbedtls_pkcs5_pbkdf2_hmac_ext(
+    MBEDTLS_MD_SHA256,
+    (const unsigned char *)password,
+    strlen(password),
+    salt,
+    PASSWORD_SALT_LENGTH,
+    PASSWORD_HASH_ITERATIONS,
+    PASSWORD_HASH_LENGTH,
+    result
+  ) == 0;
 }
 
 // Compare password proof values without stopping at the first different byte.
