@@ -1,40 +1,108 @@
 package com.bikenfc.app
 
 import android.Manifest
-import android.app.Activity
-import android.app.AlertDialog
-import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
-import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.InputType
-import android.view.View
 import android.view.WindowManager
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
+// Color Palette Definition - Honda Racing Red Light Theme
+private val HondaRed = Color(0xFFD32F2F)
+private val SoftRedTint = Color(0xFFFFEBEE)
+private val OffWhiteBg = Color(0xFFFAFAFA)
+private val SurfaceWhite = Color(0xFFFFFFFF)
+private val BorderGray = Color(0xFFE0E0E0)
+private val TextPrimary = Color(0xFF212121)
+private val TextSecondary = Color(0xFF757575)
+private val EmeraldGreen = Color(0xFF2E7D32)
+
+private enum class AppScreen {
+    DEVICE_SELECT,
+    LOGIN,
+    CHANGE_CREDENTIALS,
+    HOME_RELAY,
+    REGISTERED_CARDS,
+    ENROLL_CARD
+}
+
+class MainActivity : ComponentActivity() {
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val bondedDevices = mutableListOf<BluetoothDevice>()
-    private val cards = mutableListOf<CardRecord>()
 
-    private var bluetoothAdapter: BluetoothAdapter? = null
+    private var bluetoothAdapter: android.bluetooth.BluetoothAdapter? = null
     private var client: BluetoothSppClient? = null
     private var connected = false
     private var authenticated = false
@@ -42,24 +110,47 @@ class MainActivity : Activity() {
     private var currentUsername = ""
     private var enrollmentActive = false
     private var enrollmentEndsAt = 0L
+    private var relayActive = false
+    private var relayEndsAt = 0L
 
-    private lateinit var deviceSpinner: Spinner
-    private lateinit var connectionStatus: TextView
-    private lateinit var usernameInput: EditText
-    private lateinit var passwordInput: EditText
-    private lateinit var loginButton: Button
-    private lateinit var changeCredentialsPanel: LinearLayout
-    private lateinit var newUsernameInput: EditText
-    private lateinit var newPasswordInput: EditText
-    private lateinit var confirmPasswordInput: EditText
-    private lateinit var changeCredentialsButton: Button
-    private lateinit var managementPanel: LinearLayout
-    private lateinit var controllerStatus: TextView
-    private lateinit var enrollmentStatus: TextView
-    private lateinit var cardList: LinearLayout
-    private lateinit var refreshButton: Button
-    private lateinit var enrollButton: Button
-    private lateinit var cancelEnrollmentButton: Button
+    // Compose Reactive State Variables
+    private var currentScreen by mutableStateOf(AppScreen.DEVICE_SELECT)
+    private var connectionStatusText by mutableStateOf("Disconnected")
+    private var connectedDeviceName by mutableStateOf<String?>(null)
+    private var selectedDeviceIndexState by mutableIntStateOf(0)
+    private val bondedDevicesState = mutableStateListOf<android.bluetooth.BluetoothDevice>()
+    private val cardsState = mutableStateListOf<CardRecord>()
+
+    private var nfcReaderStatus by mutableStateOf("Waiting...")
+    private var cardsCountText by mutableStateOf("0")
+    private var mastersCountText by mutableStateOf("0")
+    private var relayStatusText by mutableStateOf("Ready to arm ignition")
+    private var relaySecondsLeft by mutableIntStateOf(0)
+    private var enrollmentSecondsLeft by mutableIntStateOf(30)
+    private var isBusyState by mutableStateOf(false)
+
+    // Dialog state for master removal confirmation
+    private var showMasterAuthDialog by mutableStateOf(false)
+    private var cardPendingRemoval by mutableStateOf<CardRecord?>(null)
+
+    private val relayCountdownRunnable = object : Runnable {
+        override fun run() {
+            if (!relayActive) return
+            val remainingMs = (relayEndsAt - System.currentTimeMillis()).coerceAtLeast(0)
+            val seconds = ((remainingMs + 999) / 1000).toInt()
+            relaySecondsLeft = seconds
+
+            if (seconds <= 0) {
+                relayActive = false
+                relayStatusText = "Ready to arm ignition"
+                refreshController()
+                return
+            }
+
+            relayStatusText = "⚡ Relay Active (${seconds}s remaining)"
+            mainHandler.postDelayed(this, 1000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,9 +158,14 @@ class MainActivity : Activity() {
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE
         )
-        bluetoothAdapter = getSystemService(BluetoothManager::class.java)?.adapter
-        buildInterface()
+        bluetoothAdapter = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
         refreshBondedDevices()
+
+        setContent {
+            HondaBeatTheme {
+                HondaBeatApp()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -81,7 +177,7 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onRequestPermissionsResult(
         requestCode: Int,
-        permissions: Array<out String>,
+        permissions: Array<String>,
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -97,136 +193,708 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun buildInterface() {
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(24))
-        }
-        val scroll = ScrollView(this).apply {
-            addView(content)
-            isFillViewport = true
-        }
-        setContentView(scroll)
-
-        content.addView(text("Honda Beat Secure", 24f, true))
-        content.addView(text("Pair the ESP32 in Android Bluetooth settings first.", 14f))
-        connectionStatus = text("Disconnected", 14f, true)
-        content.addView(connectionStatus, spaced())
-
-        deviceSpinner = Spinner(this)
-        content.addView(deviceSpinner, spaced())
-        val deviceButtons = row()
-        deviceButtons.addView(button("Refresh paired devices") { refreshBondedDevices() }, weight())
-        deviceButtons.addView(button("Bluetooth settings") {
-            startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
-        }, weight())
-        content.addView(deviceButtons, spaced())
-        content.addView(button("Connect") { connectSelectedDevice() }, spaced())
-
-        content.addView(sectionTitle("Login"))
-        usernameInput = input("Username")
-        passwordInput = input("Password", password = true)
-        content.addView(usernameInput, spaced())
-        content.addView(passwordInput, spaced())
-        loginButton = button("Login") { login() }
-        content.addView(loginButton, spaced())
-
-        changeCredentialsPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        changeCredentialsPanel.addView(sectionTitle("Change default credentials"))
-        changeCredentialsPanel.addView(text(
-            "Choose a new username and password before managing cards. " +
-                "The password must contain at least 8 characters and cannot be admin.",
-            14f
-        ))
-        newUsernameInput = input("New username (3-16 characters)")
-        newPasswordInput = input("New password (8 or more characters)", password = true)
-        confirmPasswordInput = input("Confirm new password", password = true)
-        changeCredentialsPanel.addView(newUsernameInput, spaced())
-        changeCredentialsPanel.addView(newPasswordInput, spaced())
-        changeCredentialsPanel.addView(confirmPasswordInput, spaced())
-        changeCredentialsButton = button("Save new credentials") { changeCredentials() }
-        changeCredentialsPanel.addView(changeCredentialsButton, spaced())
-        content.addView(changeCredentialsPanel, spaced())
-
-        managementPanel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        managementPanel.addView(sectionTitle("Controller"))
-        controllerStatus = text("Not loaded", 14f)
-        managementPanel.addView(controllerStatus, spaced())
-        val actionButtons = row()
-        refreshButton = button("Refresh") { refreshController() }
-        enrollButton = button("Enroll card") { beginEnrollment() }
-        actionButtons.addView(refreshButton, weight())
-        actionButtons.addView(enrollButton, weight())
-        managementPanel.addView(actionButtons, spaced())
-        cancelEnrollmentButton = button("Cancel enrollment") { cancelEnrollment() }
-        cancelEnrollmentButton.visibility = View.GONE
-        managementPanel.addView(cancelEnrollmentButton, spaced())
-        enrollmentStatus = text("", 14f, true)
-        managementPanel.addView(enrollmentStatus, spaced())
-        managementPanel.addView(sectionTitle("Registered cards"))
-        cardList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        managementPanel.addView(cardList)
-        managementPanel.addView(button("Log out") { logout() }, spaced())
-        content.addView(managementPanel, spaced())
+    @Composable
+    private fun HondaBeatTheme(content: @Composable () -> Unit) {
+        val colorScheme = lightColorScheme(
+            primary = HondaRed,
+            onPrimary = Color.White,
+            primaryContainer = SoftRedTint,
+            onPrimaryContainer = HondaRed,
+            background = OffWhiteBg,
+            onBackground = TextPrimary,
+            surface = SurfaceWhite,
+            onSurface = TextPrimary,
+            outline = BorderGray
+        )
+        MaterialTheme(colorScheme = colorScheme, content = content)
     }
 
+    @Composable
+    private fun HondaBeatApp() {
+        Scaffold(
+            bottomBar = {
+                if (currentScreen == AppScreen.HOME_RELAY || currentScreen == AppScreen.REGISTERED_CARDS) {
+                    BottomNavBar(currentScreen = currentScreen) { screen ->
+                        currentScreen = screen
+                    }
+                }
+            }
+        ) { paddingValues ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(OffWhiteBg)
+                    .padding(paddingValues)
+            ) {
+                when (currentScreen) {
+                    AppScreen.DEVICE_SELECT -> DeviceSelectScreen()
+                    AppScreen.LOGIN -> LoginScreen()
+                    AppScreen.CHANGE_CREDENTIALS -> ChangeCredentialsScreen()
+                    AppScreen.HOME_RELAY -> HomeRelayScreen()
+                    AppScreen.REGISTERED_CARDS -> RegisteredCardsScreen()
+                    AppScreen.ENROLL_CARD -> EnrollCardScreen()
+                }
+
+                // Master Removal Credential Re-authentication Modal Dialog
+                if (showMasterAuthDialog && cardPendingRemoval != null) {
+                    MasterRemovalAuthDialog(
+                        card = cardPendingRemoval!!,
+                        onDismiss = { showMasterAuthDialog = false },
+                        onConfirm = { username, password ->
+                            showMasterAuthDialog = false
+                            val target = cardPendingRemoval
+                            cardPendingRemoval = null
+                            if (target != null) removeCard(target, username, password)
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // --- Page 1: Select Device Screen ---
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable
+    private fun DeviceSelectScreen() {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text("Honda Beat Secure", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = HondaRed)
+            Text("Pair and connect to your bike's ESP32 controller.", fontSize = 14.sp, color = TextSecondary)
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("PAIRED BLUETOOTH DEVICES", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+                    Text(connectionStatusText, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+
+                    var expanded by remember { mutableStateOf(false) }
+
+                    val options = if (bondedDevicesState.isEmpty()) {
+                        listOf("No paired Bluetooth devices")
+                    } else {
+                        bondedDevicesState.map {
+                            val name = try { it.name } catch (_: SecurityException) { null } ?: "Unnamed device"
+                            "$name (${it.address})"
+                        }
+                    }
+
+                    ExposedDropdownMenuBox(
+                        expanded = expanded,
+                        onExpandedChange = { expanded = !expanded }
+                    ) {
+                        OutlinedTextField(
+                            value = options.getOrElse(selectedDeviceIndexState) { "" },
+                            onValueChange = {},
+                            readOnly = true,
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = SurfaceWhite,
+                                unfocusedContainerColor = SurfaceWhite,
+                                focusedBorderColor = HondaRed,
+                                unfocusedBorderColor = BorderGray
+                            )
+                        )
+                        ExposedDropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false }
+                        ) {
+                            options.forEachIndexed { index, selectionOption ->
+                                DropdownMenuItem(
+                                    text = { Text(selectionOption) },
+                                    onClick = {
+                                        selectedDeviceIndexState = index
+                                        expanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { refreshBondedDevices() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Refresh List", color = TextPrimary)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("BT Settings", color = TextPrimary)
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    if (selectedDeviceIndexState in bondedDevicesState.indices) {
+                        connectSelectedDevice(bondedDevicesState[selectedDeviceIndexState])
+                    } else {
+                        showMessage("Select a valid Bluetooth device.")
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
+            ) {
+                Text("Connect to Controller", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    // --- Page 2: Login Screen ---
+    @Composable
+    private fun LoginScreen() {
+        var usernameText by remember { mutableStateOf("") }
+        var passwordText by remember { mutableStateOf("") }
+        var passwordVisible by remember { mutableStateOf(false) }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            AssistChip(
+                onClick = {},
+                label = { Text("🟢 ${connectedDeviceName ?: "Connected"}", color = HondaRed) },
+                colors = AssistChipDefaults.assistChipColors(containerColor = SoftRedTint)
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("🛡️", fontSize = 48.sp)
+                Text("Honda Beat Secure", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                Text("Sign in to manage ignition & NFC cards", fontSize = 14.sp, color = TextSecondary)
+            }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("ACCOUNT CREDENTIALS", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+
+                    OutlinedTextField(
+                        value = usernameText,
+                        onValueChange = { usernameText = it },
+                        label = { Text("Username") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = HondaRed,
+                            unfocusedBorderColor = BorderGray
+                        )
+                    )
+
+                    OutlinedTextField(
+                        value = passwordText,
+                        onValueChange = { passwordText = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Text(if (passwordVisible) "👁️" else "🙈")
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = HondaRed,
+                            unfocusedBorderColor = BorderGray
+                        )
+                    )
+
+                    Button(
+                        onClick = { login(usernameText, passwordText) },
+                        enabled = !isBusyState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
+                    ) {
+                        Text("Sign In", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    closeConnection()
+                    currentScreen = AppScreen.DEVICE_SELECT
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Disconnect / Change Device", color = TextPrimary)
+            }
+        }
+    }
+
+    // --- Page 3: Change Credentials Screen ---
+    @Composable
+    private fun ChangeCredentialsScreen() {
+        var newUsernameText by remember { mutableStateOf("") }
+        var newPasswordText by remember { mutableStateOf("") }
+        var confirmPasswordText by remember { mutableStateOf("") }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text("Security Action Required", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = HondaRed)
+            Text(
+                "Default passcode detected. Choose a new username and password to secure your bike.",
+                fontSize = 14.sp,
+                color = TextSecondary
+            )
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = newUsernameText,
+                        onValueChange = { newUsernameText = it },
+                        label = { Text("New Username (3-16 chars)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = newPasswordText,
+                        onValueChange = { newPasswordText = it },
+                        label = { Text("New Password (8+ chars)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = confirmPasswordText,
+                        onValueChange = { confirmPasswordText = it },
+                        label = { Text("Confirm New Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Button(
+                        onClick = { changeCredentials(newUsernameText, newPasswordText, confirmPasswordText) },
+                        enabled = !isBusyState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
+                    ) {
+                        Text("Save Credentials & Continue", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Page 4: Home / Relay Control Screen ---
+    @Composable
+    private fun HomeRelayScreen() {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AssistChip(
+                    onClick = {},
+                    label = { Text("🟢 ${connectedDeviceName ?: "Connected"}", color = HondaRed) },
+                    colors = AssistChipDefaults.assistChipColors(containerColor = SoftRedTint)
+                )
+                OutlinedButton(onClick = { logout() }, shape = RoundedCornerShape(10.dp)) {
+                    Text("Log Out", color = TextPrimary)
+                }
+            }
+
+            // Hero Power Button Centerpiece
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("IGNITION CONTROL", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+
+                    val buttonColor = if (relayActive || relaySecondsLeft > 0) EmeraldGreen else HondaRed
+
+                    Button(
+                        onClick = { turnOnRelay() },
+                        enabled = !isBusyState,
+                        modifier = Modifier.size(160.dp),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(containerColor = buttonColor)
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("⚡", fontSize = 28.sp)
+                            Text("TURN ON", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("RELAY", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Text(
+                        text = relayStatusText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (relayActive || relaySecondsLeft > 0) EmeraldGreen else TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            // Metrics Summary Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("SYSTEM STATUS", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+                    Text("NFC Reader: $nfcReaderStatus", fontSize = 14.sp, color = TextPrimary)
+                    Text("Registered Cards: $cardsCountText / 20", fontSize = 14.sp, color = TextPrimary)
+                    Text("Master Cards: $mastersCountText / 2", fontSize = 14.sp, color = TextPrimary)
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = { refreshController() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Refresh Status", color = TextPrimary)
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Page 5: Registered Cards Screen ---
+    @Composable
+    private fun RegisteredCardsScreen() {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("NFC Cards", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                Button(
+                    onClick = { beginEnrollment() },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
+                ) {
+                    Text("+ Enroll Card")
+                }
+            }
+
+            if (cardsState.isEmpty()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("No NFC tags registered yet.", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("Enroll your first tag to create the master key.", fontSize = 12.sp, color = TextSecondary)
+                    }
+                }
+            } else {
+                val masterCount = cardsState.count { it.isMaster }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(cardsState) { card ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(formatUid(card.uid), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                    if (card.isMaster) {
+                                        AssistChip(
+                                            onClick = {},
+                                            label = { Text("MASTER", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HondaRed) },
+                                            colors = AssistChipDefaults.assistChipColors(containerColor = SoftRedTint)
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val masterButtonText = if (card.isMaster) "Demote Master" else "Make Master"
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (!card.isMaster && masterCount >= MAX_MASTER_CARDS) {
+                                                showMessage("At most two master cards are allowed.")
+                                            } else if (card.isMaster && masterCount <= 1) {
+                                                showMessage("Add another master before demoting the only master.")
+                                            } else {
+                                                updateMaster(card, !card.isMaster)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(masterButtonText, fontSize = 12.sp, color = TextPrimary)
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (card.isMaster && masterCount <= 1) {
+                                                showMessage("Add another master before removing the only master.")
+                                            } else if (card.isMaster) {
+                                                cardPendingRemoval = card
+                                                showMasterAuthDialog = true
+                                            } else {
+                                                removeCard(card, null, null)
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Delete", fontSize = 12.sp, color = HondaRed)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Page 6: Add New Card Screen (Enrollment) ---
+    @Composable
+    private fun EnrollCardScreen() {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text("Enroll New NFC Card", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            Text("Tap a new card against your bike's reader.", fontSize = 14.sp, color = TextSecondary)
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text("🎴", fontSize = 56.sp)
+                    Text("${enrollmentSecondsLeft}s", fontSize = 36.sp, fontWeight = FontWeight.Bold, color = HondaRed)
+                    Text(
+                        "Hold tag close to the NFC antenna...",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+
+                    OutlinedButton(
+                        onClick = { cancelEnrollment() },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Cancel Enrollment", color = HondaRed)
+                    }
+                }
+            }
+        }
+    }
+
+    // Navigation Bottom Bar
+    @Composable
+    private fun BottomNavBar(currentScreen: AppScreen, onSelect: (AppScreen) -> Unit) {
+        NavigationBar(
+            containerColor = SurfaceWhite,
+            contentColor = HondaRed
+        ) {
+            NavigationBarItem(
+                selected = currentScreen == AppScreen.HOME_RELAY,
+                onClick = { onSelect(AppScreen.HOME_RELAY) },
+                icon = { Text("⚡", fontSize = 18.sp) },
+                label = { Text("Home / Relay") },
+                colors = NavigationBarItemDefaults.colors(indicatorColor = SoftRedTint)
+            )
+            NavigationBarItem(
+                selected = currentScreen == AppScreen.REGISTERED_CARDS,
+                onClick = { onSelect(AppScreen.REGISTERED_CARDS) },
+                icon = { Text("🎴", fontSize = 18.sp) },
+                label = { Text("NFC Cards") },
+                colors = NavigationBarItemDefaults.colors(indicatorColor = SoftRedTint)
+            )
+        }
+    }
+
+    // Master Removal Re-authentication Modal Dialog
+    @Composable
+    private fun MasterRemovalAuthDialog(
+        card: CardRecord,
+        onDismiss: () -> Unit,
+        onConfirm: (String, CharArray) -> Unit
+    ) {
+        var username by remember { mutableStateOf(currentUsername) }
+        var password by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Confirm Master Removal") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Re-enter password to remove master tag (${formatUid(card.uid)}).")
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("Username") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onConfirm(username, password.toCharArray()) },
+                    colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
+                ) {
+                    Text("Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // --- Bluetooth & Controller Backend Methods ---
     private fun refreshBondedDevices() {
         if (!hasBluetoothPermission()) return
-        val adapter = bluetoothAdapter
-        if (adapter == null) {
-            showMessage("This phone does not support Bluetooth.")
-            return
-        }
+        val adapter = bluetoothAdapter ?: return
         if (!adapter.isEnabled) {
-            connectionStatus.text = "Bluetooth is turned off."
+            connectionStatusText = "Bluetooth is turned off."
             return
         }
         try {
-            bondedDevices.clear()
-            bondedDevices.addAll(adapter.bondedDevices.sortedBy {
-                it.name?.lowercase().orEmpty()
-            })
-            val labels = bondedDevices.map { device ->
-                "${device.name ?: "Unnamed device"}  (${device.address})"
+            val list = adapter.bondedDevices.sortedBy { it.name?.lowercase().orEmpty() }
+            bondedDevicesState.clear()
+            bondedDevicesState.addAll(list)
+
+            val espIndex = list.indexOfFirst { device ->
+                val name = try { device.name } catch (_: SecurityException) { null }
+                name == ESP32_DEVICE_NAME
             }
-            deviceSpinner.adapter = ArrayAdapter(
-                this,
-                android.R.layout.simple_spinner_dropdown_item,
-                labels.ifEmpty { listOf("No paired Bluetooth devices") }
-            )
-            if (bondedDevices.isEmpty()) {
-                connectionStatus.text =
-                    "Pair honda-beat-secure-BT in Android Bluetooth settings first."
+            if (espIndex >= 0) {
+                selectedDeviceIndexState = espIndex
+            } else if (list.isNotEmpty()) {
+                selectedDeviceIndexState = 0
+            }
+
+            connectionStatusText = if (list.isEmpty()) {
+                "Pair honda-beat-secure-BT in Bluetooth settings first."
             } else {
-                val espIndex = bondedDevices.indexOfFirst {
-                    it.name == ESP32_DEVICE_NAME
-                }
-                if (espIndex >= 0) deviceSpinner.setSelection(espIndex)
-                connectionStatus.text = "${bondedDevices.size} paired device(s) available."
+                "${list.size} paired device(s) found."
             }
-        } catch (exception: SecurityException) {
-            showMessage("Bluetooth permission is missing. Grant it and retry.")
+        } catch (_: SecurityException) {
+            showMessage("Bluetooth permission missing.")
         }
     }
 
-    private fun connectSelectedDevice() {
+    private fun connectSelectedDevice(device: android.bluetooth.BluetoothDevice) {
         if (!hasBluetoothPermission()) return
-        val index = deviceSpinner.selectedItemPosition
-        if (index !in bondedDevices.indices) {
-            showMessage("Pair honda-beat-secure-BT in Android Bluetooth settings first.")
-            return
-        }
         closeConnection()
         authenticated = false
-        val device = bondedDevices[index]
         val deviceName = try { device.name } catch (_: SecurityException) { null } ?: device.address
-        connectionStatus.text = "Connecting to $deviceName..."
+        connectionStatusText = "Connecting to $deviceName..."
+
         val newClient = BluetoothSppClient(
             onEvent = { event -> mainHandler.post { handleEvent(event) } },
             onDisconnected = { mainHandler.post { handleDisconnection() } }
@@ -236,9 +904,7 @@ class MainActivity : Activity() {
             try {
                 try {
                     bluetoothAdapter?.cancelDiscovery()
-                } catch (_: SecurityException) {
-                    // Ignore if BLUETOOTH_SCAN permission is missing or not granted.
-                }
+                } catch (_: SecurityException) {}
                 newClient.connect(device)
                 connected = true
                 val hello = newClient.command("HELLO").firstOrNull().orEmpty()
@@ -246,55 +912,52 @@ class MainActivity : Activity() {
                     throw IOException("Incompatible firmware response: $hello")
                 }
                 mainHandler.post {
-                    connectionStatus.text = "Connected to $deviceName"
-                    showMessage("Connected. Log in to manage registered cards.")
+                    connectedDeviceName = deviceName
+                    connectionStatusText = "Connected to $deviceName"
+                    currentScreen = AppScreen.LOGIN
+                    showMessage("Connected to $deviceName.")
                 }
             } catch (exception: Exception) {
                 newClient.close()
                 connected = false
                 if (client === newClient) client = null
                 mainHandler.post {
-                    connectionStatus.text = "Connection failed."
+                    connectionStatusText = "Connection failed."
                     showMessage(connectionError(exception))
                 }
             }
         }
     }
 
-    private fun login() {
+    private fun login(username: String, passwordText: String) {
         if (!connected) {
-            showMessage("Connect to the ESP32 first.")
+            showMessage("Connect to controller first.")
             return
         }
-        val username = usernameInput.text.toString().trim()
-        val password = passwordInput.text.toString().toCharArray()
-        if (username.isEmpty() || password.isEmpty()) {
+        val password = passwordText.toCharArray()
+        if (username.isBlank() || password.isEmpty()) {
             password.fill('\u0000')
-            showMessage("Enter your username and password.")
+            showMessage("Enter username and password.")
             return
         }
-        setBusy(true)
+        isBusyState = true
         worker.execute {
             try {
                 val authResponse = authenticate(username, password, "AUTH")
                 password.fill('\u0000')
                 mainHandler.post {
-                    setBusy(false)
+                    isBusyState = false
                     currentUsername = username
-                    authenticated = authResponse == "OK AUTH AUTHED" ||
-                        authResponse == "OK AUTH LIMITED"
+                    authenticated = authResponse == "OK AUTH AUTHED" || authResponse == "OK AUTH LIMITED"
                     when (authResponse) {
                         "OK AUTH LIMITED" -> {
                             mustChangePassword = true
-                            changeCredentialsPanel.visibility = View.VISIBLE
-                            managementPanel.visibility = View.GONE
-                            loginButton.isEnabled = false
-                            showMessage("Change the default credentials to continue.")
+                            currentScreen = AppScreen.CHANGE_CREDENTIALS
+                            showMessage("Default passcode detected. Change password to continue.")
                         }
                         "OK AUTH AUTHED" -> {
                             mustChangePassword = false
-                            passwordInput.text.clear()
-                            showManagement()
+                            currentScreen = AppScreen.HOME_RELAY
                             refreshController()
                         }
                         else -> showMessage(responseMessage(authResponse))
@@ -303,64 +966,52 @@ class MainActivity : Activity() {
             } catch (exception: Exception) {
                 password.fill('\u0000')
                 mainHandler.post {
-                    setBusy(false)
+                    isBusyState = false
                     showMessage(connectionError(exception))
                 }
             }
         }
     }
 
-    private fun changeCredentials() {
+    private fun changeCredentials(newUsername: String, newPasswordText: String, confirmPasswordText: String) {
         if (!connected || !mustChangePassword) return
-        val newUsername = newUsernameInput.text.toString().trim()
-        val newPassword = newPasswordInput.text.toString().toCharArray()
-        val confirmation = confirmPasswordInput.text.toString().toCharArray()
+        val newPassword = newPasswordText.toCharArray()
+        val confirmation = confirmPasswordText.toCharArray()
+
         if (!newUsername.matches(Regex("[A-Za-z0-9_.-]{3,16}"))) {
             newPassword.fill('\u0000')
             confirmation.fill('\u0000')
-            showMessage("Username must be 3-16 letters, numbers, dots, dashes or underscores.")
+            showMessage("Username must be 3-16 letters, numbers or underscores.")
             return
         }
         if (newPassword.size < 8 || newPassword.concatToString() == "admin") {
             newPassword.fill('\u0000')
             confirmation.fill('\u0000')
-            showMessage("Choose a password of at least 8 characters, not admin.")
+            showMessage("Password must be 8+ characters and not admin.")
             return
         }
         if (!newPassword.contentEquals(confirmation)) {
             newPassword.fill('\u0000')
             confirmation.fill('\u0000')
-            showMessage("The password confirmation does not match.")
+            showMessage("Passwords do not match.")
             return
         }
         confirmation.fill('\u0000')
-        val oldUsername = currentUsername
-        val oldPassword = passwordInput.text.toString().toCharArray()
-        if (oldPassword.isEmpty()) {
-            newPassword.fill('\u0000')
-            showMessage("Log in again before changing credentials.")
-            return
-        }
-        setBusy(true)
+
+        isBusyState = true
         worker.execute {
             try {
                 val challenge = requestChallenge()
                 val salt = FirmwareAuthentication.randomSalt()
-                val actualVerifier = FirmwareAuthentication.deriveVerifier(
-                    newPassword, salt, challenge.iterations
-                )
+                val actualVerifier = FirmwareAuthentication.deriveVerifier(newPassword, salt, challenge.iterations)
                 try {
-                    val oldVerifier = FirmwareAuthentication.deriveVerifier(
-                        oldPassword, challenge.salt, challenge.iterations
-                    )
+                    val oldVerifier = FirmwareAuthentication.deriveVerifier("admin".toCharArray(), challenge.salt, challenge.iterations)
                     val reauthProof = try {
-                        FirmwareAuthentication.proof(
-                            oldVerifier, challenge.nonce, oldUsername, "REAUTH"
-                        )
+                        FirmwareAuthentication.proof(oldVerifier, challenge.nonce, currentUsername, "REAUTH")
                     } finally {
                         oldVerifier.fill(0)
                     }
-                    val reauth = client!!.command("REAUTH $oldUsername $reauthProof").first()
+                    val reauth = client!!.command("REAUTH $currentUsername $reauthProof").first()
                     if (reauth != "OK REAUTH 60") throw ProtocolException(reauth)
                     val setCredential = client!!.command(
                         "SETCRED $newUsername ${FirmwareAuthentication.toHex(salt)} " +
@@ -372,69 +1023,71 @@ class MainActivity : Activity() {
                     salt.fill(0)
                 }
                 mainHandler.post {
-                    setBusy(false)
-                    newPasswordInput.text.clear()
-                    confirmPasswordInput.text.clear()
-                    passwordInput.text.clear()
+                    isBusyState = false
                     currentUsername = newUsername
                     mustChangePassword = false
                     authenticated = true
-                    changeCredentialsPanel.visibility = View.GONE
-                    loginButton.isEnabled = true
-                    showManagement()
-                    showMessage("Credentials changed.")
+                    currentScreen = AppScreen.HOME_RELAY
+                    showMessage("Credentials changed successfully.")
                     refreshController()
                 }
             } catch (exception: Exception) {
                 newPassword.fill('\u0000')
-                oldPassword.fill('\u0000')
                 mainHandler.post {
-                    setBusy(false)
-                    showMessage(if (exception is ProtocolException) {
-                        responseMessage(exception.response)
-                    } else connectionError(exception))
+                    isBusyState = false
+                    showMessage(if (exception is ProtocolException) responseMessage(exception.response) else connectionError(exception))
                 }
             } finally {
                 newPassword.fill('\u0000')
-                oldPassword.fill('\u0000')
             }
         }
     }
 
-    private fun showManagement() {
-        managementPanel.visibility = View.VISIBLE
-        changeCredentialsPanel.visibility = View.GONE
-        loginButton.isEnabled = false
-    }
-
     private fun refreshController() {
         if (!authenticated || !connected) return
-        setBusy(true)
+        isBusyState = true
         worker.execute {
             try {
                 val statusLines = client!!.command("STATUS")
                 val listLines = client!!.command("LIST", listResponse = true)
-                if (statusLines.firstOrNull()?.startsWith("ERR ") == true) {
-                    throw ProtocolException(statusLines.first())
-                }
-                if (listLines.firstOrNull()?.startsWith("ERR ") == true) {
-                    throw ProtocolException(listLines.first())
-                }
+                if (statusLines.firstOrNull()?.startsWith("ERR ") == true) throw ProtocolException(statusLines.first())
+                if (listLines.firstOrNull()?.startsWith("ERR ") == true) throw ProtocolException(listLines.first())
                 val parsedCards = parseCardList(listLines)
                 val status = statusLines.firstOrNull().orEmpty()
                 mainHandler.post {
-                    setBusy(false)
-                    controllerStatus.text = formatStatus(status)
-                    cards.clear()
-                    cards.addAll(parsedCards)
-                    renderCards()
+                    isBusyState = false
+                    updateStatusMetrics(status)
+                    cardsState.clear()
+                    cardsState.addAll(parsedCards)
                 }
             } catch (exception: Exception) {
                 mainHandler.post {
-                    setBusy(false)
-                    showMessage(if (exception is ProtocolException) {
-                        responseMessage(exception.response)
-                    } else connectionError(exception))
+                    isBusyState = false
+                    showMessage(if (exception is ProtocolException) responseMessage(exception.response) else connectionError(exception))
+                }
+            }
+        }
+    }
+
+    private fun turnOnRelay() {
+        if (!authenticated || !connected) return
+        isBusyState = true
+        worker.execute {
+            try {
+                val response = client!!.command("RELAYON").first()
+                mainHandler.post {
+                    isBusyState = false
+                    if (response.startsWith("OK")) {
+                        showMessage("Relay turned ON successfully!")
+                        refreshController()
+                    } else {
+                        showMessage(responseMessage(response))
+                    }
+                }
+            } catch (exception: Exception) {
+                mainHandler.post {
+                    isBusyState = false
+                    showMessage(connectionError(exception))
                 }
             }
         }
@@ -442,17 +1095,16 @@ class MainActivity : Activity() {
 
     private fun beginEnrollment() {
         if (!authenticated || !connected) return
-        setBusy(true)
+        isBusyState = true
         worker.execute {
             try {
                 val response = client!!.command("ENROLL").first()
                 mainHandler.post {
-                    setBusy(false)
+                    isBusyState = false
                     if (response == "OK ENROLL 30") {
                         enrollmentActive = true
                         enrollmentEndsAt = System.currentTimeMillis() + 30_000
-                        cancelEnrollmentButton.visibility = View.VISIBLE
-                        enrollmentStatus.text = "Enrollment active: tap a new card within 30 seconds."
+                        currentScreen = AppScreen.ENROLL_CARD
                         updateEnrollmentCountdown()
                     } else {
                         showMessage(responseMessage(response))
@@ -460,7 +1112,7 @@ class MainActivity : Activity() {
                 }
             } catch (exception: Exception) {
                 mainHandler.post {
-                    setBusy(false)
+                    isBusyState = false
                     showMessage(connectionError(exception))
                 }
             }
@@ -469,12 +1121,12 @@ class MainActivity : Activity() {
 
     private fun updateEnrollmentCountdown() {
         if (!enrollmentActive) return
-        val seconds = ((enrollmentEndsAt - System.currentTimeMillis()).coerceAtLeast(0) + 999) / 1000
-        enrollmentStatus.text = "Enrollment active: tap a new card within ${seconds}s."
-        if (seconds == 0L) {
+        val seconds = (((enrollmentEndsAt - System.currentTimeMillis()).coerceAtLeast(0) + 999) / 1000).toInt()
+        enrollmentSecondsLeft = seconds
+        if (seconds <= 0) {
             enrollmentActive = false
-            cancelEnrollmentButton.visibility = View.GONE
-            enrollmentStatus.text = "Waiting for controller timeout..."
+            currentScreen = AppScreen.REGISTERED_CARDS
+            showMessage("Enrollment timed out.")
             return
         }
         mainHandler.postDelayed({ updateEnrollmentCountdown() }, 1000)
@@ -488,8 +1140,8 @@ class MainActivity : Activity() {
                 mainHandler.post {
                     if (response == "OK CANCEL") {
                         enrollmentActive = false
-                        cancelEnrollmentButton.visibility = View.GONE
-                        enrollmentStatus.text = "Enrollment cancelled."
+                        currentScreen = AppScreen.REGISTERED_CARDS
+                        showMessage("Enrollment cancelled.")
                     } else {
                         showMessage(responseMessage(response))
                     }
@@ -500,100 +1152,18 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun renderCards() {
-        cardList.removeAllViews()
-        val masterCount = cards.count { it.isMaster }
-        if (cards.isEmpty()) {
-            cardList.addView(text("No cards are registered. Enroll your first card to create the first master.", 14f))
-            return
-        }
-        cards.forEach { card ->
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(10), dp(10), dp(10), dp(10))
-                setBackgroundColor(0xFFF0F0F0.toInt())
-            }
-            item.addView(text(
-                "${formatUid(card.uid)}${if (card.isMaster) "  • MASTER" else ""}",
-                16f,
-                card.isMaster
-            ))
-            val actions = row()
-            val masterButton = button(if (card.isMaster) "Unset master" else "Make master") {
-                if (!card.isMaster && masterCount >= MAX_MASTER_CARDS) {
-                    showMessage("At most two master cards are allowed.")
-                } else if (card.isMaster && masterCount <= 1) {
-                    showMessage("Add another master before demoting the only master.")
-                } else {
-                    updateMaster(card, !card.isMaster)
-                }
-            }
-            val removeButton = button("Remove") {
-                if (card.isMaster && masterCount <= 1) {
-                    showMessage("Add another master before removing the only master.")
-                } else {
-                    confirmRemove(card)
-                }
-            }
-            actions.addView(masterButton, weight())
-            actions.addView(removeButton, weight())
-            item.addView(actions, spaced())
-            cardList.addView(item, spaced())
-        }
-    }
-
     private fun updateMaster(card: CardRecord, makeMaster: Boolean) {
         worker.execute {
             try {
-                val response = client!!.command(
-                    "SETMASTER ${card.uid} ${if (makeMaster) 1 else 0}"
-                ).first()
+                val response = client!!.command("SETMASTER ${card.uid} ${if (makeMaster) 1 else 0}").first()
                 if (response != "OK SETMASTER") throw ProtocolException(response)
                 mainHandler.post { refreshController() }
             } catch (exception: Exception) {
                 mainHandler.post {
-                    showMessage(if (exception is ProtocolException) {
-                        responseMessage(exception.response)
-                    } else connectionError(exception))
+                    showMessage(if (exception is ProtocolException) responseMessage(exception.response) else connectionError(exception))
                 }
             }
         }
-    }
-
-    private fun confirmRemove(card: CardRecord) {
-        AlertDialog.Builder(this)
-            .setTitle("Remove card?")
-            .setMessage("Remove NFC card ${formatUid(card.uid)} from this controller?")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Remove") { _, _ ->
-                if (card.isMaster) promptMasterRemovalCredentials(card)
-                else removeCard(card, null, null)
-            }
-            .show()
-    }
-
-    private fun promptMasterRemovalCredentials(card: CardRecord) {
-        val form = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
-        }
-        val userField = input("Username")
-        userField.setText(currentUsername)
-        val passField = input("Password", password = true)
-        form.addView(userField, spaced())
-        form.addView(passField, spaced())
-        AlertDialog.Builder(this)
-            .setTitle("Confirm master removal")
-            .setMessage("Re-enter your credentials to remove a master card.")
-            .setView(form)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Confirm") { _, _ ->
-                val username = userField.text.toString().trim()
-                val password = passField.text.toString().toCharArray()
-                passField.text.clear()
-                removeCard(card, username, password)
-            }
-            .show()
     }
 
     private fun removeCard(card: CardRecord, username: String?, password: CharArray?) {
@@ -601,12 +1171,8 @@ class MainActivity : Activity() {
             try {
                 if (username != null && password != null) {
                     val challenge = requestChallenge()
-                    val verifier = FirmwareAuthentication.deriveVerifier(
-                        password, challenge.salt, challenge.iterations
-                    )
-                    val proof = FirmwareAuthentication.proof(
-                        verifier, challenge.nonce, username, "REAUTH"
-                    )
+                    val verifier = FirmwareAuthentication.deriveVerifier(password, challenge.salt, challenge.iterations)
+                    val proof = FirmwareAuthentication.proof(verifier, challenge.nonce, username, "REAUTH")
                     verifier.fill(0)
                     val reauth = client!!.command("REAUTH $username $proof").first()
                     if (reauth != "OK REAUTH 60") throw ProtocolException(reauth)
@@ -614,17 +1180,11 @@ class MainActivity : Activity() {
                 if (password != null) password.fill('\u0000')
                 val response = client!!.command("REMOVE ${card.uid}").first()
                 if (response != "OK REMOVE") throw ProtocolException(response)
-                mainHandler.post {
-                    passphraseClear()
-                    refreshController()
-                }
+                mainHandler.post { refreshController() }
             } catch (exception: Exception) {
                 password?.fill('\u0000')
                 mainHandler.post {
-                    passphraseClear()
-                    showMessage(if (exception is ProtocolException) {
-                        responseMessage(exception.response)
-                    } else connectionError(exception))
+                    showMessage(if (exception is ProtocolException) responseMessage(exception.response) else connectionError(exception))
                 }
             }
         }
@@ -642,20 +1202,16 @@ class MainActivity : Activity() {
                 salt = with(FirmwareAuthentication) { fields[3].fromHex() },
                 nonce = with(FirmwareAuthentication) { fields[4].fromHex() }
             )
-        } catch (exception: IllegalArgumentException) {
+        } catch (_: IllegalArgumentException) {
             throw ProtocolException("ERR MALFORMED")
         }
     }
 
     private fun authenticate(username: String, password: CharArray, purpose: String): String {
         val challenge = requestChallenge()
-        val verifier = FirmwareAuthentication.deriveVerifier(
-            password, challenge.salt, challenge.iterations
-        )
+        val verifier = FirmwareAuthentication.deriveVerifier(password, challenge.salt, challenge.iterations)
         return try {
-            val proof = FirmwareAuthentication.proof(
-                verifier, challenge.nonce, username, purpose
-            )
+            val proof = FirmwareAuthentication.proof(verifier, challenge.nonce, username, purpose)
             client!!.command("$purpose $username $proof").first()
         } finally {
             verifier.fill(0)
@@ -663,16 +1219,14 @@ class MainActivity : Activity() {
     }
 
     private fun parseCardList(lines: List<String>): List<CardRecord> {
-        val header = lines.firstOrNull()
-            ?: throw IOException("Malformed card-list response")
+        val header = lines.firstOrNull() ?: throw IOException("Malformed card-list response")
         if (!header.startsWith("OK LIST ") || lines.lastOrNull() != "END LIST") {
             throw IOException("Malformed card-list response")
         }
-        val expectedCount = header.removePrefix("OK LIST ").toIntOrNull()
-            ?: throw IOException("Malformed card-list count")
+        val expectedCount = header.removePrefix("OK LIST ").toIntOrNull() ?: throw IOException("Malformed card-list count")
         val parsedCards = lines.drop(1).dropLast(1).map { line ->
-            val match = Regex("^CARD ([0-9A-Fa-f]{8}|[0-9A-Fa-f]{14}) MASTER=([01])$")
-                .matchEntire(line) ?: throw IOException("Malformed card record")
+            val match = Regex("^CARD ([0-9A-Fa-f]{8}|[0-9A-Fa-f]{14}) MASTER=([01])$").matchEntire(line)
+                ?: throw IOException("Malformed card record")
             CardRecord(match.groupValues[1].uppercase(), match.groupValues[2] == "1")
         }
         if (parsedCards.size != expectedCount) throw IOException("Incomplete card-list response")
@@ -683,33 +1237,37 @@ class MainActivity : Activity() {
         when {
             event.startsWith("EVT ENROLL OK ") -> {
                 enrollmentActive = false
-                cancelEnrollmentButton.visibility = View.GONE
-                enrollmentStatus.text = "Card enrolled successfully."
-                showMessage("Card enrolled: ${formatUid(event.substringAfterLast(' '))}")
+                showMessage("Tag enrolled: ${formatUid(event.substringAfterLast(' '))}")
+                if (currentScreen == AppScreen.ENROLL_CARD) {
+                    currentScreen = AppScreen.REGISTERED_CARDS
+                }
                 refreshController()
             }
             event == "EVT ENROLL DUPLICATE" -> {
                 enrollmentActive = false
-                cancelEnrollmentButton.visibility = View.GONE
-                enrollmentStatus.text = "Enrollment rejected."
+                if (currentScreen == AppScreen.ENROLL_CARD) {
+                    currentScreen = AppScreen.REGISTERED_CARDS
+                }
                 showMessage("This card is already registered.")
             }
             event == "EVT ENROLL FULL" -> {
                 enrollmentActive = false
-                cancelEnrollmentButton.visibility = View.GONE
-                enrollmentStatus.text = "Enrollment ended."
-                showMessage("The card list is full (20).")
+                if (currentScreen == AppScreen.ENROLL_CARD) {
+                    currentScreen = AppScreen.REGISTERED_CARDS
+                }
+                showMessage("Card list is full (20).")
             }
             event == "EVT ENROLL TIMEOUT" -> {
                 enrollmentActive = false
-                cancelEnrollmentButton.visibility = View.GONE
-                enrollmentStatus.text = "Enrollment timed out."
+                if (currentScreen == AppScreen.ENROLL_CARD) {
+                    currentScreen = AppScreen.REGISTERED_CARDS
+                }
+                showMessage("Enrollment window timed out.")
             }
             event == "EVT SESSION_END IDLE" -> {
                 authenticated = false
-                managementPanel.visibility = View.GONE
-                loginButton.isEnabled = true
-                showMessage("Your controller session expired. Log in again.")
+                currentScreen = AppScreen.LOGIN
+                showMessage("Session expired. Please sign in again.")
             }
         }
     }
@@ -719,29 +1277,27 @@ class MainActivity : Activity() {
         connected = false
         authenticated = false
         enrollmentActive = false
+        relayActive = false
+        mainHandler.removeCallbacks(relayCountdownRunnable)
         client?.close()
         client = null
-        managementPanel.visibility = View.GONE
-        changeCredentialsPanel.visibility = View.GONE
-        loginButton.isEnabled = true
-        connectionStatus.text = "Disconnected. Card list may be out of date."
-        enrollmentStatus.text = ""
+        currentScreen = AppScreen.DEVICE_SELECT
+        showMessage("Controller disconnected.")
     }
 
     private fun logout() {
+        relayActive = false
+        mainHandler.removeCallbacks(relayCountdownRunnable)
         val activeClient = client
         if (activeClient != null && connected) {
             worker.execute {
                 try {
                     activeClient.command("LOGOUT")
-                } catch (_: Exception) {
-                    // The socket is closed below; logout is best effort on a lost link.
-                }
+                } catch (_: Exception) {}
                 mainHandler.post {
                     authenticated = false
-                    managementPanel.visibility = View.GONE
-                    loginButton.isEnabled = true
-                    passwordInput.text.clear()
+                    currentScreen = AppScreen.LOGIN
+                    showMessage("Signed out.")
                 }
             }
         }
@@ -756,29 +1312,46 @@ class MainActivity : Activity() {
 
     private fun hasBluetoothPermission(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-        val hasConnect = checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
-            PackageManager.PERMISSION_GRANTED
-        val hasScan = checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) ==
-            PackageManager.PERMISSION_GRANTED
+        val hasConnect = checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        val hasScan = checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
         if (hasConnect && hasScan) return true
 
         val permissions = mutableListOf<String>()
         if (!hasConnect) permissions.add(Manifest.permission.BLUETOOTH_CONNECT)
         if (!hasScan) permissions.add(Manifest.permission.BLUETOOTH_SCAN)
 
-        requestPermissions(
-            permissions.toTypedArray(),
-            BLUETOOTH_PERMISSION_REQUEST
-        )
+        requestPermissions(permissions.toTypedArray(), BLUETOOTH_PERMISSION_REQUEST)
         return false
     }
 
-    private fun setBusy(busy: Boolean) {
-        loginButton.isEnabled = !busy && !authenticated
-        changeCredentialsButton.isEnabled = !busy
-        refreshButton.isEnabled = !busy
-        enrollButton.isEnabled = !busy
-        connectionStatus.alpha = if (busy) 0.6f else 1f
+    private fun updateStatusMetrics(status: String) {
+        if (!status.startsWith("OK STATUS ")) return
+        val raw = status.removePrefix("OK STATUS ")
+
+        val nfcValue = Regex("NFC=(\\S+)").find(raw)?.groupValues?.get(1)?.uppercase() ?: ""
+        val nfcNotReady = nfcValue.isEmpty() ||
+            nfcValue in listOf("0", "FAULT", "ERR", "ERROR", "NOT_READY", "OFF", "FALSE") ||
+            nfcValue.startsWith("0") || nfcValue.contains("FAULT") || nfcValue.contains("ERR")
+        val nfcReady = !nfcNotReady
+
+        val cardsCount = Regex("CARDS=(\\d+)").find(raw)?.groupValues?.get(1) ?: "0"
+        val mastersCount = Regex("MASTERS=(\\d+)").find(raw)?.groupValues?.get(1) ?: "0"
+        val armedMs = Regex("ARMED_MS=(\\d+)").find(raw)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val relayOn = raw.contains("RELAY=1") || raw.contains("RELAY=ON")
+
+        nfcReaderStatus = if (nfcReady) "🟢 Ready" else "🔴 Not Ready ($nfcValue)"
+        cardsCountText = cardsCount
+        mastersCountText = mastersCount
+
+        mainHandler.removeCallbacks(relayCountdownRunnable)
+        if (relayOn || armedMs > 0) {
+            relayActive = true
+            relayEndsAt = System.currentTimeMillis() + if (armedMs > 0) armedMs.toLong() else 10000L
+            relayCountdownRunnable.run()
+        } else {
+            relayActive = false
+            relayStatusText = "Ready to arm ignition"
+        }
     }
 
     private fun responseMessage(response: String): String {
@@ -786,20 +1359,18 @@ class MainActivity : Activity() {
         return when {
             code.startsWith("BAD_CREDENTIALS") -> "Incorrect username or password."
             code.startsWith("LOCKED") -> "Too many attempts. Wait before trying again."
-            code.startsWith("MUST_CHANGE") -> "Change the default credentials before continuing."
-            code.startsWith("REAUTH_REQUIRED") -> "Re-enter your credentials and try again."
+            code.startsWith("MUST_CHANGE") -> "Change default passcode before continuing."
+            code.startsWith("REAUTH_REQUIRED") -> "Re-enter passcode and retry."
             code.startsWith("DEFAULT_CREDENTIAL") -> "Choose a password other than admin."
             code.startsWith("DUPLICATE") -> "This card is already registered."
             code.startsWith("FULL") -> "The card list is full (20)."
             code.startsWith("MASTER_LIMIT") -> "At most two master cards are allowed."
-            code.startsWith("LAST_MASTER") -> "Add another master before removing or demoting this one."
-            code.startsWith("NOT_FOUND") -> "This card is no longer registered. Refresh the list."
-            code.startsWith("NFC_NOT_READY") || code.startsWith("NFC_FAULT") ->
-                "The NFC reader is not responding."
-            code.startsWith("STORAGE") -> "The controller could not save the change."
-            code.startsWith("UNAUTH") -> "Your session is not authenticated. Log in again."
-            code.startsWith("BAD_ARG") -> "The controller rejected the supplied value."
-            code.startsWith("LOCKED") -> "Too many attempts. Try again later."
+            code.startsWith("LAST_MASTER") -> "Add another master before removing this one."
+            code.startsWith("NOT_FOUND") -> "Card not found. Refresh list."
+            code.startsWith("NFC_NOT_READY") || code.startsWith("NFC_FAULT") -> "NFC reader not responding."
+            code.startsWith("STORAGE") -> "Controller could not save change."
+            code.startsWith("UNAUTH") -> "Session expired. Sign in again."
+            code.startsWith("BAD_ARG") -> "Value rejected by controller."
             else -> "Controller error: $response"
         }
     }
@@ -808,74 +1379,15 @@ class MainActivity : Activity() {
         is ProtocolException -> responseMessage(exception.response)
         else -> exception.message?.takeIf { it.isNotBlank() }
             ?.let { "Bluetooth error: $it" }
-            ?: "Cannot connect. Ensure the ignition is ON and the device is paired."
-    }
-
-    private fun formatStatus(status: String): String {
-        if (!status.startsWith("OK STATUS ")) return status
-        return status.removePrefix("OK STATUS ")
-            .replace(" NFC=", "\nNFC: ")
-            .replace(" ENROLL=", "\nEnrollment: ")
-            .replace(" CARDS=", "\nCards: ")
-            .replace(" MASTERS=", "\nMaster cards: ")
-            .replace(" MUST_CHANGE=", "\nCredential change required: ")
-            .replace(" ARMED_MS=", "\nStarter window remaining (ms): ")
-            .replace("RELAY=", "Relay: ")
+            ?: "Cannot connect. Ensure ignition is ON and device is paired."
     }
 
     private fun formatUid(uid: String): String =
         uid.uppercase().chunked(2).joinToString(":")
 
-    private fun passphraseClear() {
-        passwordInput.text.clear()
-    }
-
     private fun showMessage(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
-
-    private fun input(hintText: String, password: Boolean = false): EditText =
-        EditText(this).apply {
-            hint = hintText
-            isSingleLine = true
-            inputType = if (password) {
-                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            } else {
-                InputType.TYPE_CLASS_TEXT
-            }
-        }
-
-    private fun text(value: String, size: Float, bold: Boolean = false): TextView =
-        TextView(this).apply {
-            text = value
-            textSize = size
-            if (bold) setTypeface(typeface, Typeface.BOLD)
-        }
-
-    private fun sectionTitle(value: String): TextView =
-        text(value, 18f, true).apply { setPadding(0, dp(18), 0, dp(6)) }
-
-    private fun button(label: String, action: () -> Unit): Button =
-        Button(this).apply {
-            text = label
-            setOnClickListener { action() }
-        }
-
-    private fun row(): LinearLayout = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-    }
-
-    private fun spaced(): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(6) }
-
-    private fun weight(): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
 
     private data class Challenge(
         val iterations: Int,

@@ -17,7 +17,7 @@
 
   Bluetooth commands (newline):
     PING, HELLO, CHALLENGE, AUTH, REAUTH, SETCRED, STATUS, LIST,
-    ENROLL, CANCEL, REMOVE, SETMASTER, LOGOUT
+    RELAYON, ENROLL, CANCEL, REMOVE, SETMASTER, LOGOUT
 */
 
 #include <Wire.h>
@@ -107,7 +107,7 @@ unsigned long nextEnrollBeepTime = 0;
 // ---------- Bluetooth state ----------
 String bluetoothInputLine = "";
 bool discardBluetoothLine = false;
-const char *BLUETOOTH_DEVICE_NAME = "honda-beat-secure-BT";
+const char *BLUETOOTH_DEVICE_NAME = "honda-beat-secure-BT-dev";
 const char *DEFAULT_USERNAME = "admin";
 const char *DEFAULT_PASSWORD = "admin";
 const size_t PASSWORD_SALT_LENGTH = 16;
@@ -897,6 +897,18 @@ void handleBluetoothCommand(String commandLine) {
 
   if (command == "STATUS" && wordCount == 1) {
     sendBluetoothStatus();
+  } else if (command == "RELAYON" && wordCount == 1) {
+    if (bluetoothLoginState == BLUETOOTH_MUST_CHANGE_PASSWORD) {
+      bluetoothSerial.println("ERR MUST_CHANGE");
+    } else if (isEnrolling) {
+      bluetoothSerial.println("ERR ENROLL_ACTIVE");
+    } else {
+      relayOn();
+      relayIsOnTimerRunning = true;
+      relayOffTime = millis() + RELAY_ON_DURATION_MS;
+      beepOnce();
+      bluetoothSerial.println("OK RELAY_ON 10");
+    }
   } else if (command == "SETCRED" && wordCount == 4) {
     if (!bluetoothNeedsReauthentication ||
         (long)(millis() - bluetoothReauthenticationExpiresAt) >= 0) {
@@ -1009,11 +1021,9 @@ void checkBluetooth() {
 
   while (bluetoothSerial.available()) {
     char incomingChar = (char)bluetoothSerial.read();
-
     if (incomingChar == '\r') {
       continue;
     }
-
     if (incomingChar == '\n') {
       if (discardBluetoothLine) {
         bluetoothSerial.println("ERR TOO_LONG");
