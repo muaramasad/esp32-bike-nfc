@@ -1,0 +1,41 @@
+# Built application files
+*.apk
+*.aar
+*.ap_
+*.aab
+
+# Files for the ART/Dalvik VM
+*.dex
+
+# Java class files
+*.class
+
+# Generated build files & folders
+build/
+app/build/
+.gradle/
+.kotlin/
+bin/
+gen/
+out/
+
+# Local configuration files (contains local SDK path & machine specifics)
+local.properties
+
+# Android Studio / IntelliJ IDE files
+.idea/workspace.xml
+.idea/tasks.xml
+.idea/gradle.xml
+.idea/assetWizardSettings.xml
+.idea/dictionaries
+.idea/libraries/
+.idea/caches
+.idea/navtree.xml
+/shelf/
+
+# System / OS generated files
+.DS_Store
+.DS_Store?
+ehthumbs.db
+Thumbs.db
+*.log

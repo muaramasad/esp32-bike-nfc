@@ -714,32 +714,28 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                Row(
+                OutlinedButton(
+                    onClick = {
+                        startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    OutlinedButton(
-                        onClick = { refreshBondedDevices() },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Refresh")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Icon(Icons.Default.Settings, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("BT Settings")
-                    }
+                    Icon(Icons.Default.Settings, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("BT Settings")
+                }
+
+                OutlinedButton(
+                    onClick = { refreshBondedDevices() },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Refresh")
                 }
 
                 Button(
