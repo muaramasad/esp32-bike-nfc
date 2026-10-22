@@ -17,13 +17,17 @@
 
   Bluetooth commands (newline):
     PING, HELLO, CHALLENGE, AUTH, REAUTH, SETCRED, STATUS, LIST,
-    RELAYON, ENROLL, CANCEL, REMOVE, SETMASTER, LOGOUT
+    RELAYON, ENROLL, CANCEL, REMOVE, SETMASTER, OTA_UPDATE, LOGOUT
 */
 
 #include <Wire.h>
 #include <Adafruit_PN532.h>
 #include <Preferences.h>
 #include <BluetoothSerial.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <Update.h>
 #include <mbedtls/md.h>
 #include <mbedtls/pkcs5.h>
 #include <esp_system.h>
@@ -48,6 +52,7 @@ const unsigned long LOGIN_LOCKOUT_MAX_MS = 300000;
 const unsigned int PASSWORD_HASH_ITERATIONS = 10000;
 const int           MAX_CARDS               = 20;
 const int           MAX_MASTER_CARDS        = 2;
+const char *FIRMWARE_VERSION = "1.0.0";
 
 const int PWM_RESOLUTION_BITS = 8;
 const int PWM_MAX_VALUE       = 255;      // full duty = constant HIGH = buzzer silent
@@ -86,6 +91,25 @@ int  registeredCardCount = 0;
 Adafruit_PN532 nfc(-1, -1, &Wire);   // no IRQ / RESET pins wired
 Preferences flashStorage;
 BluetoothSerial bluetoothSerial;
+WebServer otaWebServer(80);
+DNSServer otaDnsServer;
+
+bool otaModeActive = false;
+bool otaRestartRequested = false;
+bool otaUploadStarted = false;
+bool otaUploadSucceeded = false;
+bool otaUploadFailed = false;
+unsigned long otaModeStartedAt = 0;
+String otaUploadError = "";
+
+const unsigned long OTA_MODE_TIMEOUT_MS = 600000;
+const char *OTA_AP_SSID = "beat-secure-ota";
+const char OTA_PAGE[] PROGMEM =
+  "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+  "<title>ESP32 Firmware Update</title></head><body><h1>Firmware Update</h1>"
+  "<form method='POST' action='/update' enctype='multipart/form-data'>"
+  "<input type='file' name='firmware' accept='.bin' required>"
+  "<button type='submit'>Install firmware</button></form></body></html>";
 
 // ---------- NFC state ----------
 bool nfcIsReady = false;
@@ -712,6 +736,119 @@ void sendBluetoothStatus() {
   bluetoothSerial.println(remainingArmedTimeMs);
 }
 
+void handleOtaPage() {
+  otaWebServer.send_P(200, "text/html", OTA_PAGE);
+}
+
+void handleOtaNotFound() {
+  String portalUrl = String("http://") + WiFi.softAPIP().toString() + "/";
+  otaWebServer.sendHeader("Location", portalUrl, true);
+  otaWebServer.send(302, "text/plain", "");
+}
+
+void handleOtaUpload() {
+  HTTPUpload &upload = otaWebServer.upload();
+
+  if (upload.status == UPLOAD_FILE_START) {
+    otaUploadStarted = false;
+    otaUploadSucceeded = false;
+    otaUploadFailed = false;
+    otaUploadError = "";
+
+    String filename = upload.filename;
+    filename.toLowerCase();
+    if (!filename.endsWith(".bin")) {
+      otaUploadFailed = true;
+      otaUploadError = "Select a compiled .bin firmware file.";
+      return;
+    }
+
+    otaUploadStarted = Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
+    if (!otaUploadStarted) {
+      otaUploadFailed = true;
+      otaUploadError = Update.errorString();
+    }
+  } else if (upload.status == UPLOAD_FILE_WRITE) {
+    if (otaUploadStarted && !otaUploadFailed &&
+        Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+      otaUploadFailed = true;
+      otaUploadError = Update.errorString();
+    }
+  } else if (upload.status == UPLOAD_FILE_END) {
+    if (otaUploadStarted && !otaUploadFailed) {
+      otaUploadSucceeded = Update.end(true);
+      if (!otaUploadSucceeded) {
+        otaUploadFailed = true;
+        otaUploadError = Update.errorString();
+      }
+    } else if (otaUploadStarted) {
+      Update.abort();
+    }
+  } else if (upload.status == UPLOAD_FILE_ABORTED) {
+    if (otaUploadStarted) {
+      Update.abort();
+    }
+    otaUploadFailed = true;
+    otaUploadError = "Upload was interrupted.";
+  }
+}
+
+void startOtaMode() {
+  static const char passwordCharacters[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  char otaPassword[13];
+  for (size_t i = 0; i < sizeof(otaPassword) - 1; i++) {
+    otaPassword[i] = passwordCharacters[esp_random() % (sizeof(passwordCharacters) - 1)];
+  }
+  otaPassword[sizeof(otaPassword) - 1] = '\0';
+
+  relayOff();
+  relayIsOnTimerRunning = false;
+  cancelEnrollMode();
+
+  bluetoothSerial.print("OK OTA_UPDATE SSID=");
+  bluetoothSerial.print(OTA_AP_SSID);
+  bluetoothSerial.print(" PASSWORD=");
+  bluetoothSerial.println(otaPassword);
+  bluetoothSerial.flush();
+  delay(150);
+  bluetoothSerial.end();
+
+  IPAddress otaIp(192, 168, 4, 1);
+  if (!WiFi.mode(WIFI_AP) || !WiFi.softAPConfig(otaIp, otaIp, IPAddress(255, 255, 255, 0)) ||
+      !WiFi.softAP(OTA_AP_SSID, otaPassword)) {
+    Serial.println("OTA startup failed; restoring Bluetooth.");
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_OFF);
+    bluetoothSerial.begin(BLUETOOTH_DEVICE_NAME);
+    return;
+  }
+
+  if (!otaDnsServer.start(53, "*", otaIp)) {
+    Serial.println("OTA captive DNS failed; restoring Bluetooth.");
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_OFF);
+    bluetoothSerial.begin(BLUETOOTH_DEVICE_NAME);
+    return;
+  }
+
+  otaWebServer.on("/", HTTP_GET, handleOtaPage);
+  otaWebServer.on("/update", HTTP_POST, []() {
+    if (otaUploadSucceeded) {
+      otaWebServer.send(200, "text/plain", "Firmware installed. The device is rebooting.");
+      otaRestartRequested = true;
+    } else {
+      String errorMessage = otaUploadError.length() ? otaUploadError : "No firmware file was uploaded.";
+      otaWebServer.send(400, "text/plain", String("Firmware update failed: ") + errorMessage);
+    }
+  }, handleOtaUpload);
+  otaWebServer.onNotFound(handleOtaNotFound);
+  otaWebServer.begin();
+
+  otaModeStartedAt = millis();
+  otaModeActive = true;
+  Serial.println("OTA portal active at http://192.168.4.1/");
+}
+
 // Send the registered card UIDs and master flags over Bluetooth.
 void sendBluetoothCardList() {
   bluetoothSerial.print("OK LIST ");
@@ -835,7 +972,9 @@ void handleBluetoothCommand(String commandLine) {
     return;
   }
   if (command == "HELLO" && wordCount == 1) {
-    bluetoothSerial.print("OK HELLO 1 1.0.0 ");
+    bluetoothSerial.print("OK HELLO 1 ");
+    bluetoothSerial.print(FIRMWARE_VERSION);
+    bluetoothSerial.print(" ");
     bluetoothSerial.println(mustChangeDefaultPassword ? 1 : 0);
     return;
   }
@@ -904,6 +1043,16 @@ void handleBluetoothCommand(String commandLine) {
 
   if (command == "STATUS" && wordCount == 1) {
     sendBluetoothStatus();
+  } else if (command == "OTA_UPDATE" && wordCount == 1) {
+    if (bluetoothLoginState == BLUETOOTH_MUST_CHANGE_PASSWORD) {
+      bluetoothSerial.println("ERR MUST_CHANGE");
+    } else if (bluetoothLoginState != BLUETOOTH_AUTHENTICATED) {
+      bluetoothSerial.println("ERR UNAUTH");
+    } else if (isEnrolling) {
+      bluetoothSerial.println("ERR ENROLL_ACTIVE");
+    } else {
+      startOtaMode();
+    }
   } else if (command == "RELAYON" && wordCount == 1) {
     if (bluetoothLoginState == BLUETOOTH_MUST_CHANGE_PASSWORD) {
       bluetoothSerial.println("ERR MUST_CHANGE");
@@ -1069,8 +1218,12 @@ void handleSerialCommand(String command) {
       Serial.print(registeredCards[i].isMaster ? " MASTER" : "");
       Serial.println();
     }
+  } else if (command == "version") {
+    Serial.print("Firmware version: ");
+    Serial.println(FIRMWARE_VERSION);
+    Serial.println("Protocol version: 1");
   } else if (command.length() > 0) {
-    Serial.println("USB command: list (use authenticated Bluetooth for card changes)");
+    Serial.println("USB commands: version, list (use authenticated Bluetooth for card changes)");
   }
 }
 
@@ -1135,9 +1288,26 @@ void setup() {
 
 // Runs again and again after setup()
 void loop() {
+  if (otaModeActive) {
+    otaDnsServer.processNextRequest();
+    otaWebServer.handleClient();
+    if (otaRestartRequested) {
+      delay(500);
+      ESP.restart();
+    }
+    if ((unsigned long)(millis() - otaModeStartedAt) >= OTA_MODE_TIMEOUT_MS) {
+      Serial.println("OTA mode timed out; restarting normally.");
+      ESP.restart();
+    }
+    return;
+  }
+
   checkNfcReader();
   checkTimers();
   checkBluetooth();
+  if (otaModeActive) {
+    return;
+  }
   checkSerial();
   updateEnrollBeep();
 }

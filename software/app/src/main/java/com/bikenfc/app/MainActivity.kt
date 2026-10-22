@@ -5,12 +5,16 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -137,6 +141,7 @@ private fun SectionCard(
 enum class BeatTab(val label: String, val icon: ImageVector) {
     Relay("Relay", Icons.Default.PowerSettingsNew),
     Cards("NFC cards", Icons.Default.CreditCard),
+    About("About", Icons.Default.Info),
 }
 
 @Composable
@@ -289,6 +294,8 @@ fun HomeScreen(
     maxMasterCards: Int,
     onToggleRelay: () -> Unit,
     onRefresh: () -> Unit,
+    onOtaUpdate: () -> Unit,
+    otaEnabled: Boolean,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
     isRefreshing: Boolean = false,
@@ -350,7 +357,61 @@ fun HomeScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("Refresh status")
                 }
+                OutlinedButton(
+                    onClick = onOtaUpdate,
+                    enabled = otaEnabled && !isRefreshing,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Icon(Icons.Default.SystemUpdateAlt, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Update firmware")
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun AboutScreen(
+    deviceName: String,
+    connected: Boolean,
+    firmwareVersion: String?,
+    protocolVersion: String?,
+    appVersion: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        ConnectionChip(deviceName, connected)
+        SectionCard("Controller") {
+            StatusRow(
+                icon = Icons.Default.Memory,
+                label = "Firmware version",
+                value = firmwareVersion ?: if (connected) "Unknown" else "Not connected",
+                valueColor = if (firmwareVersion != null) Ok else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            StatusRow(
+                icon = Icons.Default.Code,
+                label = "Protocol version",
+                value = protocolVersion ?: if (connected) "Unknown" else "Not connected",
+                valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        SectionCard("Application") {
+            StatusRow(
+                icon = Icons.Default.PhoneAndroid,
+                label = "App version",
+                value = appVersion,
+                valueColor = MaterialTheme.colorScheme.onSurface,
+            )
         }
     }
 }
@@ -444,7 +505,69 @@ private enum class AppScreen {
     CHANGE_CREDENTIALS,
     HOME_RELAY,
     REGISTERED_CARDS,
+    ABOUT,
     ENROLL_CARD
+}
+
+private data class OtaUiState(
+    val stage: OtaStage,
+    val progress: Int,
+    val fileName: String,
+    val message: String? = null,
+)
+
+@Composable
+private fun OtaStatusDialog(
+    state: OtaUiState,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val terminal = state.stage in setOf(OtaStage.SUCCESS, OtaStage.FAILURE, OtaStage.CANCELLED)
+    val title = when (state.stage) {
+        OtaStage.CONNECTING -> "Connecting to controller"
+        OtaStage.UPLOADING -> "Uploading firmware"
+        OtaStage.INSTALLING -> "Installing firmware"
+        OtaStage.SUCCESS -> "Update complete"
+        OtaStage.FAILURE -> "Update failed"
+        OtaStage.CANCELLED -> "Update cancelled"
+    }
+    val detail = state.message ?: when (state.stage) {
+        OtaStage.CONNECTING -> "Joining the controller's temporary Wi-Fi network. Approve the Android connection prompt if it appears."
+        OtaStage.UPLOADING -> "Sending ${state.fileName} to the controller. Keep the app open."
+        OtaStage.INSTALLING -> "The file was sent. Waiting for the controller to verify and install it."
+        OtaStage.SUCCESS -> "The controller is rebooting. Reconnect over Bluetooth after it starts again."
+        OtaStage.FAILURE -> "The update could not be confirmed. The controller may still be in OTA mode until it times out."
+        OtaStage.CANCELLED -> "The app stopped the transfer. The controller may remain in OTA mode until it times out or reboots."
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (terminal) onDismiss() },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(detail)
+                when (state.stage) {
+                    OtaStage.CONNECTING, OtaStage.INSTALLING ->
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    OtaStage.UPLOADING -> {
+                        LinearProgressIndicator(
+                            progress = { state.progress / 100f },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text("${state.progress}%", style = MaterialTheme.typography.labelMedium)
+                    }
+                    else -> Unit
+                }
+            }
+        },
+        confirmButton = {
+            if (terminal) {
+                TextButton(onClick = onDismiss) { Text("Done") }
+            } else {
+                TextButton(onClick = onCancel) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 class MainActivity : ComponentActivity() {
@@ -457,10 +580,20 @@ class MainActivity : ComponentActivity() {
     private var authenticated = false
     private var mustChangePassword = false
     private var currentUsername = ""
+    private var firmwareVersion by mutableStateOf<String?>(null)
+    private var firmwareProtocolVersion by mutableStateOf<String?>(null)
     private var enrollmentActive = false
     private var enrollmentEndsAt = 0L
     private var relayActive = false
     private var relayEndsAt = 0L
+    private val otaWorker: ExecutorService = Executors.newSingleThreadExecutor()
+    private var otaUploader: OtaNetworkUploader? = null
+    @Volatile private var otaCommandTask: java.util.concurrent.Future<*>? = null
+    @Volatile private var otaSessionActive = false
+    private var pendingOtaUri by mutableStateOf<Uri?>(null)
+    private var pendingOtaName by mutableStateOf("")
+    private var otaPermissionUri: Uri? = null
+    private var otaSettingsUri: Uri? = null
 
     // Reactive Compose State
     private var currentScreen by mutableStateOf(AppScreen.DEVICE_SELECT)
@@ -480,6 +613,37 @@ class MainActivity : ComponentActivity() {
     private var relaySecondsLeft by mutableIntStateOf(0)
     private var enrollmentSecondsLeft by mutableIntStateOf(15)
     private var isBusyState by mutableStateOf(false)
+    private var otaUiState by mutableStateOf<OtaUiState?>(null)
+
+    private val otaFilePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onOtaFileSelected(uri)
+    }
+
+    private val otaPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val uri = otaPermissionUri
+        otaPermissionUri = null
+        if (uri == null) return@registerForActivityResult
+        if (results.values.all { it }) {
+            startOtaCommand(uri)
+        } else {
+            setOtaState(OtaStage.FAILURE, 0, "Wi-Fi permission was denied. Allow it to connect to the controller.")
+        }
+    }
+
+    private val otaSettingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val uri = otaSettingsUri
+        otaSettingsUri = null
+        if (uri == null) return@registerForActivityResult
+        if (Settings.System.canWrite(this)) {
+            checkOtaPermissionAndStart(uri)
+        } else {
+            setOtaState(OtaStage.FAILURE, 0, "Allow Honda Beat Secure to modify system settings, then retry.")
+        }
+    }
 
     // Dialog state for master removal confirmation
     private var showMasterAuthDialog by mutableStateOf(false)
@@ -546,6 +710,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        otaUploader?.cancel()
+        otaCommandTask?.cancel(true)
+        otaWorker.shutdownNow()
         closeConnection()
         worker.shutdownNow()
         super.onDestroy()
@@ -573,15 +740,20 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun HondaBeatApp() {
-        val selectedTab = if (currentScreen == AppScreen.REGISTERED_CARDS) BeatTab.Cards else BeatTab.Relay
+        val selectedTab = when (currentScreen) {
+            AppScreen.REGISTERED_CARDS -> BeatTab.Cards
+            AppScreen.ABOUT -> BeatTab.About
+            else -> BeatTab.Relay
+        }
 
         Scaffold(
             bottomBar = {
-                if (currentScreen == AppScreen.HOME_RELAY || currentScreen == AppScreen.REGISTERED_CARDS) {
+                if (currentScreen in setOf(AppScreen.HOME_RELAY, AppScreen.REGISTERED_CARDS, AppScreen.ABOUT)) {
                     BeatBottomBar(selected = selectedTab) { tab ->
                         currentScreen = when (tab) {
                             BeatTab.Relay -> AppScreen.HOME_RELAY
                             BeatTab.Cards -> AppScreen.REGISTERED_CARDS
+                            BeatTab.About -> AppScreen.ABOUT
                         }
                     }
                 }
@@ -622,10 +794,19 @@ class MainActivity : ComponentActivity() {
                         maxMasterCards = MAX_MASTER_CARDS,
                         onToggleRelay = { turnOnRelay() },
                         onRefresh = { refreshController() },
+                        onOtaUpdate = { otaFilePicker.launch(arrayOf("application/octet-stream", "application/*", "*/*")) },
+                        otaEnabled = authenticated && !mustChangePassword && connected && otaUiState == null,
                         onLogout = { logout() },
                         isRefreshing = isBusyState
                     )
                     AppScreen.REGISTERED_CARDS -> RegisteredCardsScreen()
+                    AppScreen.ABOUT -> AboutScreen(
+                        deviceName = connectedDeviceName ?: "honda-beat-secure-BT",
+                        connected = connected,
+                        firmwareVersion = firmwareVersion,
+                        protocolVersion = firmwareProtocolVersion,
+                        appVersion = BuildConfig.VERSION_NAME,
+                    )
                     AppScreen.ENROLL_CARD -> EnrollCardScreen()
                 }
 
@@ -639,6 +820,43 @@ class MainActivity : ComponentActivity() {
                             cardPendingRemoval = null
                             if (target != null) removeCard(target, username, password)
                         }
+                    )
+                }
+
+                pendingOtaUri?.let { uri ->
+                    AlertDialog(
+                        onDismissRequest = {
+                            pendingOtaUri = null
+                            pendingOtaName = ""
+                        },
+                        title = { Text("Install firmware update?") },
+                        text = {
+                            Text("Selected file: $pendingOtaName. The controller will temporarily disconnect Bluetooth, install this firmware, and reboot.")
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                pendingOtaUri = null
+                                checkOtaPermissionAndStart(uri)
+                            }) { Text("Continue") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                pendingOtaUri = null
+                                pendingOtaName = ""
+                            }) { Text("Cancel") }
+                        },
+                    )
+                }
+
+                otaUiState?.let { state ->
+                    OtaStatusDialog(
+                        state = state,
+                        onCancel = { cancelOta() },
+                        onDismiss = {
+                            otaUiState = null
+                            otaSessionActive = false
+                            if (!connected) currentScreen = AppScreen.DEVICE_SELECT
+                        },
                     )
                 }
             }
@@ -1140,11 +1358,15 @@ class MainActivity : ComponentActivity() {
                 newClient.connect(device)
                 connected = true
                 val hello = newClient.command("HELLO").firstOrNull().orEmpty()
-                if (!hello.startsWith("OK HELLO 1 ")) {
+                val deviceFirmware = try {
+                    OtaProtocol.parseHelloResponse(hello)
+                } catch (_: ProtocolException) {
                     throw IOException("Incompatible firmware response: $hello")
                 }
                 mainHandler.post {
                     connectedDeviceName = deviceName
+                    firmwareVersion = deviceFirmware.firmwareVersion
+                    firmwareProtocolVersion = deviceFirmware.protocolVersion
                     connectionStatusText = "Connected to $deviceName"
                     currentScreen = AppScreen.LOGIN
                     showMessage("Connected to $deviceName.")
@@ -1273,6 +1495,137 @@ class MainActivity : ComponentActivity() {
                 newPassword.fill('\u0000')
             }
         }
+    }
+
+    private fun onOtaFileSelected(uri: Uri) {
+        val fileName = queryDisplayName(uri)
+        if (!fileName.endsWith(".bin", ignoreCase = true)) {
+            showMessage("Choose a compiled .bin firmware file.")
+            return
+        }
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) {
+            showMessage("The selected firmware file is no longer available. Choose it again.")
+            return
+        }
+        pendingOtaUri = uri
+        pendingOtaName = fileName
+    }
+
+    private fun queryDisplayName(uri: Uri): String =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0) cursor.getString(index)?.takeIf { it.isNotBlank() }
+                    ?.let { return@use it }
+            }
+            "firmware.bin"
+        } ?: "firmware.bin"
+
+    private fun checkOtaPermissionAndStart(uri: Uri) {
+        if (!authenticated || mustChangePassword || !connected || client == null) {
+            setOtaState(OtaStage.FAILURE, 0, "Sign in to the controller before starting a firmware update.")
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && !Settings.System.canWrite(this)) {
+            otaSettingsUri = uri
+            otaSettingsLauncher.launch(
+                Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName"))
+            )
+            return
+        }
+        val missing = if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED) {
+                arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+            } else {
+                emptyArray()
+            }
+        } else if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        } else {
+            emptyArray()
+        }
+        if (missing.isNotEmpty()) {
+            otaPermissionUri = uri
+            otaPermissionLauncher.launch(missing)
+        } else {
+            startOtaCommand(uri)
+        }
+    }
+
+    private fun startOtaCommand(uri: Uri) {
+        if (!authenticated || mustChangePassword || !connected) return
+        val activeClient = client ?: return
+        val fileName = queryDisplayName(uri)
+        otaSessionActive = true
+        stopAutoRefresh()
+        setOtaState(OtaStage.CONNECTING, 0, "Requesting the protected update network.")
+        otaCommandTask = worker.submit {
+            try {
+                val response = activeClient.command("OTA_UPDATE").firstOrNull().orEmpty()
+                val credentials = OtaProtocol.parseOtaResponse(response)
+                mainHandler.post {
+                    if (otaUiState?.stage == OtaStage.FAILURE) return@post
+                    connected = false
+                    authenticated = false
+                    activeClient.close()
+                    if (client === activeClient) client = null
+                    val uploader = OtaNetworkUploader(
+                        context = this,
+                        executor = otaWorker,
+                        onStage = { stage, progress, message ->
+                            mainHandler.post { setOtaState(stage, progress, message, fileName) }
+                        },
+                    )
+                    otaUploader = uploader
+                    uploader.start(uri, credentials)
+                }
+            } catch (exception: Exception) {
+                mainHandler.post {
+                    if (otaUiState?.stage == OtaStage.CANCELLED) return@post
+                    otaSessionActive = false
+                    val message = if (exception is ProtocolException) {
+                        responseMessage(exception.response)
+                    } else {
+                        authenticated = false
+                        connected = false
+                        if (client === activeClient) {
+                            activeClient.close()
+                            client = null
+                        }
+                        "Could not start OTA. The controller may have disconnected before confirming the update network."
+                    }
+                    setOtaState(OtaStage.FAILURE, 0, message, fileName)
+                }
+            }
+        }
+    }
+
+    private fun setOtaState(
+        stage: OtaStage,
+        progress: Int,
+        message: String?,
+        fileName: String = pendingOtaName,
+    ) {
+        if (!OtaTransitions.allows(otaUiState?.stage, stage)) return
+        otaUiState = OtaUiState(stage, progress, fileName, message)
+        if (stage == OtaStage.SUCCESS || stage == OtaStage.FAILURE || stage == OtaStage.CANCELLED) {
+            otaSessionActive = false
+            otaUploader = null
+        }
+    }
+
+    private fun cancelOta() {
+        otaCommandTask?.cancel(true)
+        otaUploader?.cancel()
+        otaUploader = null
+        if (otaSessionActive && connected) closeConnection()
+        setOtaState(
+            OtaStage.CANCELLED,
+            0,
+            "The transfer was stopped. The controller may stay in update mode until its OTA timeout expires.",
+        )
     }
 
     private fun refreshController(silent: Boolean = false) {
@@ -1515,7 +1868,14 @@ class MainActivity : ComponentActivity() {
     private fun handleDisconnection() {
         if (!connected && client == null) return
         connected = false
+        if (otaSessionActive) {
+            client?.close()
+            client = null
+            return
+        }
         authenticated = false
+        firmwareVersion = null
+        firmwareProtocolVersion = null
         enrollmentActive = false
         relayActive = false
         stopAutoRefresh()
@@ -1548,6 +1908,8 @@ class MainActivity : ComponentActivity() {
     private fun closeConnection() {
         connected = false
         authenticated = false
+        firmwareVersion = null
+        firmwareProtocolVersion = null
         stopAutoRefresh()
         mainHandler.removeCallbacks(relayCountdownRunnable)
         client?.close()
@@ -1660,7 +2022,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private class ProtocolException(val response: String) : IOException(response)
 
     companion object {
         private const val ESP32_DEVICE_NAME = "honda-beat-secure-BT"

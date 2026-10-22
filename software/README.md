@@ -28,6 +28,14 @@ APIs without third-party runtime dependencies. The Gradle wrapper uses Gradle
 - Enroll a card with the firmware's 30-second enrollment window; cancel
   enrollment; promote/demote masters within the firmware's one-to-two-master
   rules; remove cards, with re-authentication before removing a master.
+- Update firmware from the authenticated home screen. Select a compiled `.bin`
+  file, approve the protected `beat-secure-ota` Wi-Fi connection, and keep the
+  app open while it uploads and waits for installation confirmation. The
+  controller intentionally disconnects Bluetooth for OTA and reboots after a
+  successful update. Reconnect over Bluetooth after it has restarted. The
+  Android app uses a system Wi-Fi network request on Android 10+ and legacy
+  Wi-Fi configuration on Android 8/9; required runtime Wi-Fi permission is
+  requested when the update begins.
 
 The app only displays UIDs and master status because those are the fields the
 current firmware returns. Labels and creation timestamps are not yet supported
