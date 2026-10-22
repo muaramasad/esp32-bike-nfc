@@ -504,6 +504,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val autoRefreshRunnable = object : Runnable {
+        override fun run() {
+            if (authenticated && connected) {
+                refreshController(silent = true)
+                mainHandler.postDelayed(this, 3000)
+            }
+        }
+    }
+
+    private fun startAutoRefresh() {
+        mainHandler.removeCallbacks(autoRefreshRunnable)
+        mainHandler.postDelayed(autoRefreshRunnable, 3000)
+    }
+
+    private fun stopAutoRefresh() {
+        mainHandler.removeCallbacks(autoRefreshRunnable)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -1257,9 +1275,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshController() {
+    private fun refreshController(silent: Boolean = false) {
         if (!authenticated || !connected) return
-        isBusyState = true
+        if (!silent) isBusyState = true
         worker.execute {
             try {
                 val statusLines = client!!.command("STATUS")
@@ -1269,15 +1287,18 @@ class MainActivity : ComponentActivity() {
                 val parsedCards = parseCardList(listLines)
                 val status = statusLines.firstOrNull().orEmpty()
                 mainHandler.post {
-                    isBusyState = false
+                    if (!silent) isBusyState = false
                     updateStatusMetrics(status)
                     cardsState.clear()
                     cardsState.addAll(parsedCards)
+                    startAutoRefresh()
                 }
             } catch (exception: Exception) {
                 mainHandler.post {
-                    isBusyState = false
-                    showMessage(if (exception is ProtocolException) responseMessage(exception.response) else connectionError(exception))
+                    if (!silent) {
+                        isBusyState = false
+                        showMessage(if (exception is ProtocolException) responseMessage(exception.response) else connectionError(exception))
+                    }
                 }
             }
         }
@@ -1480,8 +1501,13 @@ class MainActivity : ComponentActivity() {
             }
             event == "EVT SESSION_END IDLE" -> {
                 authenticated = false
+                stopAutoRefresh()
                 currentScreen = AppScreen.LOGIN
                 showMessage("Session expired. Please sign in again.")
+            }
+            else -> {
+                // Any other controller event (e.g. NFC card scanned or relay status updated on hardware)
+                refreshController(silent = true)
             }
         }
     }
@@ -1492,6 +1518,7 @@ class MainActivity : ComponentActivity() {
         authenticated = false
         enrollmentActive = false
         relayActive = false
+        stopAutoRefresh()
         mainHandler.removeCallbacks(relayCountdownRunnable)
         client?.close()
         client = null
@@ -1501,6 +1528,7 @@ class MainActivity : ComponentActivity() {
 
     private fun logout() {
         relayActive = false
+        stopAutoRefresh()
         mainHandler.removeCallbacks(relayCountdownRunnable)
         val activeClient = client
         if (activeClient != null && connected) {
@@ -1520,6 +1548,8 @@ class MainActivity : ComponentActivity() {
     private fun closeConnection() {
         connected = false
         authenticated = false
+        stopAutoRefresh()
+        mainHandler.removeCallbacks(relayCountdownRunnable)
         client?.close()
         client = null
     }
@@ -1551,7 +1581,7 @@ class MainActivity : ComponentActivity() {
         val cardsCount = Regex("CARDS=(\\d+)").find(raw)?.groupValues?.get(1) ?: "0"
         val mastersCount = Regex("MASTERS=(\\d+)").find(raw)?.groupValues?.get(1) ?: "0"
         val armedMs = Regex("ARMED_MS=(\\d+)").find(raw)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        val relayOn = raw.contains("RELAY=1") || raw.contains("RELAY=ON")
+        val relayOn = raw.contains("RELAY=1") || raw.contains("RELAY=ON") || raw.contains("RELAY=TRUE") || raw.contains("RELAY=ACTIVE") || raw.contains("RELAY=ARMED") || raw.contains("RELAY=HIGH")
 
         nfcReaderStatus = if (nfcReady) "🟢 Ready" else "🔴 Not Ready ($nfcValue)"
         cardsCountText = cardsCount
@@ -1564,6 +1594,7 @@ class MainActivity : ComponentActivity() {
             relayCountdownRunnable.run()
         } else {
             relayActive = false
+            relaySecondsLeft = 0
             relayStatusText = "Ready to arm ignition"
         }
     }

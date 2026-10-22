@@ -147,6 +147,12 @@ void relayOff() {
   digitalWrite(RELAY_PIN, LOW);
 }
 
+// Verify the relay control GPIO remains in its safe OFF state without energizing it.
+bool testRelayOutput() {
+  relayOff();
+  return digitalRead(RELAY_PIN) == LOW;
+}
+
 
 // ====================================================
 // Buzzer
@@ -404,15 +410,16 @@ void cancelEnrollMode() {
 
 // Start the PN532. Returns true if it answered.
 bool startNfcReader() {
-  nfc.begin();
+  if (!nfc.begin()) {
+    return false;
+  }
 
   uint32_t firmwareVersion = nfc.getFirmwareVersion();
   if (!firmwareVersion) {
     return false;
   }
 
-  nfc.SAMConfig();
-  return true;
+  return nfc.SAMConfig();
 }
 
 // Add a new card to the list (used in enroll mode)
@@ -904,9 +911,9 @@ void handleBluetoothCommand(String commandLine) {
       bluetoothSerial.println("ERR ENROLL_ACTIVE");
     } else {
       relayOn();
+      beepOnce();
       relayIsOnTimerRunning = true;
       relayOffTime = millis() + RELAY_ON_DURATION_MS;
-      beepOnce();
       bluetoothSerial.println("OK RELAY_ON 10");
     }
   } else if (command == "SETCRED" && wordCount == 4) {
@@ -1104,14 +1111,18 @@ void setup() {
 
   bluetoothSerial.begin(BLUETOOTH_DEVICE_NAME);
 
+  bool relayGpioIsSafe = testRelayOutput();
+  Serial.print("SELFTEST RELAY_GPIO=");
+  Serial.println(relayGpioIsSafe ? "PASS (OFF; physical relay unverified)" : "FAIL");
+
   nfcIsReady = startNfcReader();
   nextNfcRetryTime = millis() + NFC_RETRY_INTERVAL_MS;
 
   Serial.println("Ready.");
   if (nfcIsReady) {
-    Serial.println("PN532 ready");
+    Serial.println("SELFTEST NFC=PASS (PN532 firmware and SAM configuration)");
   } else {
-    Serial.println("PN532 NOT found. Check I2C mode, SDA/SCL, VCC, GND.");
+    Serial.println("SELFTEST NFC=FAIL. Check I2C mode, SDA/SCL, VCC, GND.");
   }
   Serial.print("Cards stored: ");
   Serial.println(registeredCardCount);
