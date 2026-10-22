@@ -1,74 +1,49 @@
 package com.bikenfc.app
 
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -79,15 +54,389 @@ import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-// Color Palette Definition - Honda Racing Red Light Theme
-private val HondaRed = Color(0xFFD32F2F)
-private val SoftRedTint = Color(0xFFFFEBEE)
-private val OffWhiteBg = Color(0xFFFAFAFA)
-private val SurfaceWhite = Color(0xFFFFFFFF)
-private val BorderGray = Color(0xFFE0E0E0)
-private val TextPrimary = Color(0xFF212121)
-private val TextSecondary = Color(0xFF757575)
-private val EmeraldGreen = Color(0xFF2E7D32)
+/* ------------------------------------------------------------------ */
+/* Theme: Brand Red Palette                                            */
+/* ------------------------------------------------------------------ */
+
+private val BrandRed = Color(0xFFD32F2F)
+private val BrandRedSoft = Color(0xFFFFEBEE)
+private val Ok = Color(0xFF2E7D32)
+private val OkSoft = Color(0xFFE8F5E9)
+
+private val BeatColors = lightColorScheme(
+    primary = BrandRed,
+    onPrimary = Color.White,
+    primaryContainer = BrandRedSoft,
+    onPrimaryContainer = Color(0xFF8E1B1B),
+    background = Color(0xFFF8F8F8),
+    surface = Color.White,
+    onSurface = Color(0xFF1C1B1F),
+    onSurfaceVariant = Color(0xFF6B6B6B),
+    outlineVariant = Color(0xFFE6E6E6),
+    error = BrandRed,
+)
+
+@Composable
+fun BeatSecureTheme(content: @Composable () -> Unit) =
+    MaterialTheme(colorScheme = BeatColors, content = content)
+
+/* ------------------------------------------------------------------ */
+/* Shared UI Components                                                */
+/* ------------------------------------------------------------------ */
+
+/** Single place where the BLE/Bluetooth device + link state is shown. */
+@Composable
+fun ConnectionChip(deviceName: String, connected: Boolean, modifier: Modifier = Modifier) {
+    val dot = if (connected) Ok else BrandRed
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (connected) OkSoft else BrandRedSoft)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
+        Text(
+            deviceName,
+            style = MaterialTheme.typography.labelLarge,
+            color = dot,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun SectionCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                title.uppercase(),
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold,
+            )
+            content()
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Navigation Tabs & Bottom Bar                                       */
+/* ------------------------------------------------------------------ */
+
+enum class BeatTab(val label: String, val icon: ImageVector) {
+    Relay("Relay", Icons.Default.PowerSettingsNew),
+    Cards("NFC cards", Icons.Default.CreditCard),
+}
+
+@Composable
+fun BeatBottomBar(selected: BeatTab, onSelect: (BeatTab) -> Unit) {
+    NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+        BeatTab.entries.forEach { tab ->
+            NavigationBarItem(
+                selected = tab == selected,
+                onClick = { onSelect(tab) },
+                icon = { Icon(tab.icon, contentDescription = null) },
+                label = { Text(tab.label) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = BrandRed,
+                    selectedTextColor = BrandRed,
+                    indicatorColor = BrandRedSoft,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            )
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Screens                                                             */
+/* ------------------------------------------------------------------ */
+
+@Composable
+fun LoginScreen(
+    deviceName: String,
+    connected: Boolean,
+    username: String,
+    password: String,
+    onUsernameChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onSignIn: () -> Unit,
+    onDisconnect: () -> Unit,
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+) {
+    var showPassword by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val canSubmit = username.isNotBlank() && password.isNotBlank() && !isLoading
+
+    Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                ConnectionChip(deviceName, connected)
+            }
+
+            Spacer(Modifier.height(48.dp))
+
+            Box(
+                Modifier.size(80.dp).clip(CircleShape).background(BrandRedSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Default.Shield, null, tint = BrandRed, modifier = Modifier.size(44.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("Honda Beat Secure", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "Sign in to manage ignition and NFC cards",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+
+            Spacer(Modifier.height(32.dp))
+
+            SectionCard("Account") {
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = onUsernameChange,
+                    label = { Text("Username") },
+                    leadingIcon = { Icon(Icons.Default.Person, null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Down) }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    label = { Text("Password") },
+                    leadingIcon = { Icon(Icons.Default.Lock, null) },
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = if (showPassword) "Hide password" else "Show password",
+                            )
+                        }
+                    },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    isError = errorMessage != null,
+                    supportingText = errorMessage?.let { { Text(it) } },
+                    shape = RoundedCornerShape(14.dp),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); if (canSubmit) onSignIn() }),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = onSignIn,
+                    enabled = canSubmit,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Text("Sign In", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            TextButton(onClick = onDisconnect) {
+                Icon(Icons.Default.BluetoothDisabled, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Disconnect / change device")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    deviceName: String,
+    connected: Boolean,
+    relayOn: Boolean,
+    relayStatusText: String,
+    nfcReady: Boolean,
+    registeredCards: Int,
+    maxCards: Int,
+    masterCards: Int,
+    maxMasterCards: Int,
+    onToggleRelay: () -> Unit,
+    onRefresh: () -> Unit,
+    onLogout: () -> Unit,
+    modifier: Modifier = Modifier,
+    isRefreshing: Boolean = false,
+) {
+    Scaffold(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { ConnectionChip(deviceName, connected) },
+                actions = {
+                    IconButton(onClick = onLogout) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Log out")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            SectionCard("Ignition control") {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    RelayButton(on = relayOn, enabled = connected, onClick = onToggleRelay)
+                    Spacer(Modifier.height(20.dp))
+                    StatusPill(text = relayStatusText, active = relayOn)
+                }
+            }
+
+            SectionCard("System status") {
+                StatusRow(
+                    icon = Icons.Default.Nfc,
+                    label = "NFC reader",
+                    value = if (nfcReady) "Ready" else "Not ready",
+                    valueColor = if (nfcReady) Ok else BrandRed,
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                CountRow(Icons.Default.CreditCard, "Registered cards", registeredCards, maxCards)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                CountRow(Icons.Default.VerifiedUser, "Master cards", masterCards, maxMasterCards)
+
+                OutlinedButton(
+                    onClick = onRefresh,
+                    enabled = !isRefreshing,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text("Refresh status")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RelayButton(on: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val container by animateColorAsState(if (on) BrandRed else Color.White, label = "relayContainer")
+    val content by animateColorAsState(if (on) Color.White else BrandRed, label = "relayContent")
+
+    Surface(
+        onClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            onClick()
+        },
+        enabled = enabled,
+        shape = CircleShape,
+        color = container,
+        contentColor = content,
+        border = BorderStroke(3.dp, if (enabled) BrandRed else MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = if (on) 12.dp else 2.dp,
+        modifier = Modifier.size(176.dp),
+    ) {
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(Icons.Default.PowerSettingsNew, null, Modifier.size(56.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (on) "RELAY ON" else "TURN ON",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusPill(text: String, active: Boolean) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (active) BrandRedSoft else MaterialTheme.colorScheme.background)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(if (active) BrandRed else Ok))
+        Text(text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun StatusRow(icon: ImageVector, label: String, value: String, valueColor: Color) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Text(value, color = valueColor, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun CountRow(icon: ImageVector, label: String, count: Int, max: Int) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text("$count / $max", fontWeight = FontWeight.SemiBold)
+        }
+        LinearProgressIndicator(
+            progress = { if (max > 0) count / max.toFloat() else 0f },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+            color = BrandRed,
+            trackColor = BrandRedSoft,
+            strokeCap = StrokeCap.Round,
+        )
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* App Activity                                                       */
+/* ------------------------------------------------------------------ */
 
 private enum class AppScreen {
     DEVICE_SELECT,
@@ -102,7 +451,7 @@ class MainActivity : ComponentActivity() {
     private val worker: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var bluetoothAdapter: android.bluetooth.BluetoothAdapter? = null
+    private var bluetoothAdapter: BluetoothAdapter? = null
     private var client: BluetoothSppClient? = null
     private var connected = false
     private var authenticated = false
@@ -113,20 +462,23 @@ class MainActivity : ComponentActivity() {
     private var relayActive = false
     private var relayEndsAt = 0L
 
-    // Compose Reactive State Variables
+    // Reactive Compose State
     private var currentScreen by mutableStateOf(AppScreen.DEVICE_SELECT)
     private var connectionStatusText by mutableStateOf("Disconnected")
     private var connectedDeviceName by mutableStateOf<String?>(null)
     private var selectedDeviceIndexState by mutableIntStateOf(0)
-    private val bondedDevicesState = mutableStateListOf<android.bluetooth.BluetoothDevice>()
+    private val bondedDevicesState = mutableStateListOf<BluetoothDevice>()
     private val cardsState = mutableStateListOf<CardRecord>()
+
+    private var loginUsername by mutableStateOf("")
+    private var loginPassword by mutableStateOf("")
 
     private var nfcReaderStatus by mutableStateOf("Waiting...")
     private var cardsCountText by mutableStateOf("0")
     private var mastersCountText by mutableStateOf("0")
     private var relayStatusText by mutableStateOf("Ready to arm ignition")
     private var relaySecondsLeft by mutableIntStateOf(0)
-    private var enrollmentSecondsLeft by mutableIntStateOf(30)
+    private var enrollmentSecondsLeft by mutableIntStateOf(15)
     private var isBusyState by mutableStateOf(false)
 
     // Dialog state for master removal confirmation
@@ -153,16 +505,23 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_SECURE,
-            WindowManager.LayoutParams.FLAG_SECURE
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
         )
+        super.onCreate(savedInstanceState)
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         bluetoothAdapter = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
         refreshBondedDevices()
 
         setContent {
-            HondaBeatTheme {
+            BeatSecureTheme {
                 HondaBeatApp()
             }
         }
@@ -174,7 +533,8 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    @Suppress("DEPRECATION")
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<String>,
@@ -194,28 +554,17 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun HondaBeatTheme(content: @Composable () -> Unit) {
-        val colorScheme = lightColorScheme(
-            primary = HondaRed,
-            onPrimary = Color.White,
-            primaryContainer = SoftRedTint,
-            onPrimaryContainer = HondaRed,
-            background = OffWhiteBg,
-            onBackground = TextPrimary,
-            surface = SurfaceWhite,
-            onSurface = TextPrimary,
-            outline = BorderGray
-        )
-        MaterialTheme(colorScheme = colorScheme, content = content)
-    }
-
-    @Composable
     private fun HondaBeatApp() {
+        val selectedTab = if (currentScreen == AppScreen.REGISTERED_CARDS) BeatTab.Cards else BeatTab.Relay
+
         Scaffold(
             bottomBar = {
                 if (currentScreen == AppScreen.HOME_RELAY || currentScreen == AppScreen.REGISTERED_CARDS) {
-                    BottomNavBar(currentScreen = currentScreen) { screen ->
-                        currentScreen = screen
+                    BeatBottomBar(selected = selectedTab) { tab ->
+                        currentScreen = when (tab) {
+                            BeatTab.Relay -> AppScreen.HOME_RELAY
+                            BeatTab.Cards -> AppScreen.REGISTERED_CARDS
+                        }
                     }
                 }
             }
@@ -223,19 +572,45 @@ class MainActivity : ComponentActivity() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(OffWhiteBg)
+                    .background(MaterialTheme.colorScheme.background)
                     .padding(paddingValues)
             ) {
                 when (currentScreen) {
                     AppScreen.DEVICE_SELECT -> DeviceSelectScreen()
-                    AppScreen.LOGIN -> LoginScreen()
+                    AppScreen.LOGIN -> LoginScreen(
+                        deviceName = connectedDeviceName ?: "Connected",
+                        connected = connected,
+                        username = loginUsername,
+                        password = loginPassword,
+                        onUsernameChange = { loginUsername = it },
+                        onPasswordChange = { loginPassword = it },
+                        onSignIn = { login(loginUsername, loginPassword) },
+                        onDisconnect = {
+                            closeConnection()
+                            currentScreen = AppScreen.DEVICE_SELECT
+                        },
+                        isLoading = isBusyState
+                    )
                     AppScreen.CHANGE_CREDENTIALS -> ChangeCredentialsScreen()
-                    AppScreen.HOME_RELAY -> HomeRelayScreen()
+                    AppScreen.HOME_RELAY -> HomeScreen(
+                        deviceName = connectedDeviceName ?: "honda-beat-secure-BT",
+                        connected = connected,
+                        relayOn = relayActive || relaySecondsLeft > 0,
+                        relayStatusText = relayStatusText,
+                        nfcReady = !nfcReaderStatus.contains("Not Ready") && (nfcReaderStatus.contains("Ready") || nfcReaderStatus.contains("🟢")),
+                        registeredCards = cardsCountText.toIntOrNull() ?: cardsState.size,
+                        maxCards = 20,
+                        masterCards = mastersCountText.toIntOrNull() ?: cardsState.count { it.isMaster },
+                        maxMasterCards = MAX_MASTER_CARDS,
+                        onToggleRelay = { turnOnRelay() },
+                        onRefresh = { refreshController() },
+                        onLogout = { logout() },
+                        isRefreshing = isBusyState
+                    )
                     AppScreen.REGISTERED_CARDS -> RegisteredCardsScreen()
                     AppScreen.ENROLL_CARD -> EnrollCardScreen()
                 }
 
-                // Master Removal Credential Re-authentication Modal Dialog
                 if (showMasterAuthDialog && cardPendingRemoval != null) {
                     MasterRemovalAuthDialog(
                         card = cardPendingRemoval!!,
@@ -260,207 +635,129 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp),
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Honda Beat Secure", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = HondaRed)
-            Text("Pair and connect to your bike's ESP32 controller.", fontSize = 14.sp, color = TextSecondary)
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("PAIRED BLUETOOTH DEVICES", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
-                    Text(connectionStatusText, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-
-                    var expanded by remember { mutableStateOf(false) }
-
-                    val options = if (bondedDevicesState.isEmpty()) {
-                        listOf("No paired Bluetooth devices")
-                    } else {
-                        bondedDevicesState.map {
-                            val name = try { it.name } catch (_: SecurityException) { null } ?: "Unnamed device"
-                            "$name (${it.address})"
-                        }
-                    }
-
-                    ExposedDropdownMenuBox(
-                        expanded = expanded,
-                        onExpandedChange = { expanded = !expanded }
-                    ) {
-                        OutlinedTextField(
-                            value = options.getOrElse(selectedDeviceIndexState) { "" },
-                            onValueChange = {},
-                            readOnly = true,
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = SurfaceWhite,
-                                unfocusedContainerColor = SurfaceWhite,
-                                focusedBorderColor = HondaRed,
-                                unfocusedBorderColor = BorderGray
-                            )
-                        )
-                        ExposedDropdownMenu(
-                            expanded = expanded,
-                            onDismissRequest = { expanded = false }
-                        ) {
-                            options.forEachIndexed { index, selectionOption ->
-                                DropdownMenuItem(
-                                    text = { Text(selectionOption) },
-                                    onClick = {
-                                        selectedDeviceIndexState = index
-                                        expanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = { refreshBondedDevices() },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("Refresh List", color = TextPrimary)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
-                            },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("BT Settings", color = TextPrimary)
-                        }
-                    }
-                }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                ConnectionChip(
+                    deviceName = if (connected) (connectedDeviceName ?: "Connected") else "Disconnected",
+                    connected = connected
+                )
             }
 
-            Button(
-                onClick = {
-                    if (selectedDeviceIndexState in bondedDevicesState.indices) {
-                        connectSelectedDevice(bondedDevicesState[selectedDeviceIndexState])
-                    } else {
-                        showMessage("Select a valid Bluetooth device.")
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
+            Spacer(Modifier.height(16.dp))
+
+            Box(
+                Modifier.size(80.dp).clip(CircleShape).background(BrandRedSoft),
+                contentAlignment = Alignment.Center,
             ) {
-                Text("Connect to Controller", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.Bluetooth, null, tint = BrandRed, modifier = Modifier.size(44.dp))
             }
-        }
-    }
-
-    // --- Page 2: Login Screen ---
-    @Composable
-    private fun LoginScreen() {
-        var usernameText by remember { mutableStateOf("") }
-        var passwordText by remember { mutableStateOf("") }
-        var passwordVisible by remember { mutableStateOf(false) }
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            AssistChip(
-                onClick = {},
-                label = { Text("🟢 ${connectedDeviceName ?: "Connected"}", color = HondaRed) },
-                colors = AssistChipDefaults.assistChipColors(containerColor = SoftRedTint)
+            Text("Honda Beat Secure", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "Pair and connect to your bike's ESP32 controller",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("🛡️", fontSize = 48.sp)
-                Text("Honda Beat Secure", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-                Text("Sign in to manage ignition & NFC cards", fontSize = 14.sp, color = TextSecondary)
-            }
+            Spacer(Modifier.height(16.dp))
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("ACCOUNT CREDENTIALS", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
+            SectionCard("Paired Bluetooth Devices") {
+                Text(connectionStatusText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
 
-                    OutlinedTextField(
-                        value = usernameText,
-                        onValueChange = { usernameText = it },
-                        label = { Text("Username") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = HondaRed,
-                            unfocusedBorderColor = BorderGray
-                        )
-                    )
+                var expanded by remember { mutableStateOf(false) }
 
-                    OutlinedTextField(
-                        value = passwordText,
-                        onValueChange = { passwordText = it },
-                        label = { Text("Password") },
-                        singleLine = true,
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Text(if (passwordVisible) "👁️" else "🙈")
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = HondaRed,
-                            unfocusedBorderColor = BorderGray
-                        )
-                    )
-
-                    Button(
-                        onClick = { login(usernameText, passwordText) },
-                        enabled = !isBusyState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
-                    ) {
-                        Text("Sign In", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                val options = if (bondedDevicesState.isEmpty()) {
+                    listOf("No paired Bluetooth devices")
+                } else {
+                    bondedDevicesState.map {
+                        val name = try { it.name } catch (_: SecurityException) { null } ?: "Unnamed device"
+                        "$name (${it.address})"
                     }
                 }
-            }
 
-            OutlinedButton(
-                onClick = {
-                    closeConnection()
-                    currentScreen = AppScreen.DEVICE_SELECT
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Text("Disconnect / Change Device", color = TextPrimary)
+                ExposedDropdownMenuBox(
+                    expanded = expanded,
+                    onExpandedChange = { expanded = !expanded }
+                ) {
+                    OutlinedTextField(
+                        value = options.getOrElse(selectedDeviceIndexState) { "" },
+                        onValueChange = {},
+                        readOnly = true,
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedBorderColor = BrandRed,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false }
+                    ) {
+                        options.forEachIndexed { index, selectionOption ->
+                            DropdownMenuItem(
+                                text = { Text(selectionOption) },
+                                onClick = {
+                                    selectedDeviceIndexState = index
+                                    expanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { refreshBondedDevices() },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Refresh")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Icon(Icons.Default.Settings, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("BT Settings")
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        if (selectedDeviceIndexState in bondedDevicesState.indices) {
+                            connectSelectedDevice(bondedDevicesState[selectedDeviceIndexState])
+                        } else {
+                            showMessage("Select a valid Bluetooth device.")
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandRed)
+                ) {
+                    Text("Connect to Controller", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -479,148 +776,57 @@ class MainActivity : ComponentActivity() {
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Security Action Required", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = HondaRed)
-            Text(
-                "Default passcode detected. Choose a new username and password to secure your bike.",
-                fontSize = 14.sp,
-                color = TextSecondary
+            ConnectionChip(
+                deviceName = connectedDeviceName ?: "Connected",
+                connected = connected
             )
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        value = newUsernameText,
-                        onValueChange = { newUsernameText = it },
-                        label = { Text("New Username (3-16 chars)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = newPasswordText,
-                        onValueChange = { newPasswordText = it },
-                        label = { Text("New Password (8+ chars)") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = confirmPasswordText,
-                        onValueChange = { confirmPasswordText = it },
-                        label = { Text("Confirm New Password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Button(
-                        onClick = { changeCredentials(newUsernameText, newPasswordText, confirmPasswordText) },
-                        enabled = !isBusyState,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
-                    ) {
-                        Text("Save Credentials & Continue", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-    }
-
-    // --- Page 4: Home / Relay Control Screen ---
-    @Composable
-    private fun HomeRelayScreen() {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AssistChip(
-                    onClick = {},
-                    label = { Text("🟢 ${connectedDeviceName ?: "Connected"}", color = HondaRed) },
-                    colors = AssistChipDefaults.assistChipColors(containerColor = SoftRedTint)
+            SectionCard("Security Action Required") {
+                Text(
+                    "Default passcode detected. Choose a new username and password to secure your bike.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                OutlinedButton(onClick = { logout() }, shape = RoundedCornerShape(10.dp)) {
-                    Text("Log Out", color = TextPrimary)
-                }
-            }
 
-            // Hero Power Button Centerpiece
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                OutlinedTextField(
+                    value = newUsernameText,
+                    onValueChange = { newUsernameText = it },
+                    label = { Text("New Username (3-16 chars)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = newPasswordText,
+                    onValueChange = { newPasswordText = it },
+                    label = { Text("New Password (8+ chars)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = confirmPasswordText,
+                    onValueChange = { confirmPasswordText = it },
+                    label = { Text("Confirm New Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Button(
+                    onClick = { changeCredentials(newUsernameText, newPasswordText, confirmPasswordText) },
+                    enabled = !isBusyState,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandRed)
                 ) {
-                    Text("IGNITION CONTROL", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
-
-                    val buttonColor = if (relayActive || relaySecondsLeft > 0) EmeraldGreen else HondaRed
-
-                    Button(
-                        onClick = { turnOnRelay() },
-                        enabled = !isBusyState,
-                        modifier = Modifier.size(160.dp),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = buttonColor)
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("⚡", fontSize = 28.sp)
-                            Text("TURN ON", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            Text("RELAY", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    Text(
-                        text = relayStatusText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (relayActive || relaySecondsLeft > 0) EmeraldGreen else TextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-
-            // Metrics Summary Card
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("SYSTEM STATUS", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextSecondary)
-                    Text("NFC Reader: $nfcReaderStatus", fontSize = 14.sp, color = TextPrimary)
-                    Text("Registered Cards: $cardsCountText / 20", fontSize = 14.sp, color = TextPrimary)
-                    Text("Master Cards: $mastersCountText / 2", fontSize = 14.sp, color = TextPrimary)
-
-                    Spacer(modifier = Modifier.height(4.dp))
-                    OutlinedButton(
-                        onClick = { refreshController() },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Refresh Status", color = TextPrimary)
-                    }
+                    Text("Save Credentials & Continue", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -632,7 +838,7 @@ class MainActivity : ComponentActivity() {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(20.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(
@@ -640,59 +846,82 @@ class MainActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("NFC Cards", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                Column {
+                    Text(
+                        "NFC CARDS",
+                        style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 1.2.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text("${cardsState.size} / 20 Registered", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Button(
                     onClick = { beginEnrollment() },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandRed)
                 ) {
-                    Text("+ Enroll Card")
+                    Icon(Icons.Default.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Enroll Card")
                 }
             }
 
             if (cardsState.isEmpty()) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("No NFC tags registered yet.", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text("Enroll your first tag to create the master key.", fontSize = 12.sp, color = TextSecondary)
+                SectionCard("Registered Cards") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                    ) {
+                        Icon(Icons.Default.CreditCard, null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("No NFC tags registered yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Enroll your first tag to create the master key.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
                 }
             } else {
                 val masterCount = cardsState.count { it.isMaster }
                 LazyColumn(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(cardsState) { card ->
                         Card(
-                            colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(formatUid(card.uid), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Icon(Icons.Default.Nfc, null, tint = BrandRed, modifier = Modifier.size(24.dp))
+                                        Text(formatUid(card.uid), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    }
                                     if (card.isMaster) {
-                                        AssistChip(
-                                            onClick = {},
-                                            label = { Text("MASTER", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HondaRed) },
-                                            colors = AssistChipDefaults.assistChipColors(containerColor = SoftRedTint)
-                                        )
+                                        Surface(
+                                            color = BrandRedSoft,
+                                            shape = RoundedCornerShape(50)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(Icons.Default.VerifiedUser, null, tint = BrandRed, modifier = Modifier.size(14.dp))
+                                                Text("MASTER", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = BrandRed)
+                                            }
+                                        }
                                     }
                                 }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -710,9 +939,10 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                         modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                     ) {
-                                        Text(masterButtonText, fontSize = 12.sp, color = TextPrimary)
+                                        Text(masterButtonText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                                     }
 
                                     OutlinedButton(
@@ -727,9 +957,12 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                         modifier = Modifier.weight(1f),
-                                        shape = RoundedCornerShape(10.dp)
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, BrandRed.copy(alpha = 0.5f))
                                     ) {
-                                        Text("Delete", fontSize = 12.sp, color = HondaRed)
+                                        Icon(Icons.Default.Delete, null, tint = BrandRed, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Delete", style = MaterialTheme.typography.bodySmall, color = BrandRed)
                                     }
                                 }
                             }
@@ -749,62 +982,44 @@ class MainActivity : ComponentActivity() {
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Enroll New NFC Card", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
-            Text("Tap a new card against your bike's reader.", fontSize = 14.sp, color = TextSecondary)
+            ConnectionChip(
+                deviceName = connectedDeviceName ?: "Connected",
+                connected = connected
+            )
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
-                border = androidx.compose.foundation.BorderStroke(1.dp, BorderGray),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            Spacer(Modifier.height(16.dp))
+
+            SectionCard("Enroll New NFC Card") {
                 Column(
-                    modifier = Modifier.padding(28.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Text("🎴", fontSize = 56.sp)
-                    Text("${enrollmentSecondsLeft}s", fontSize = 36.sp, fontWeight = FontWeight.Bold, color = HondaRed)
+                    Box(
+                        Modifier.size(80.dp).clip(CircleShape).background(BrandRedSoft),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Default.Nfc, null, tint = BrandRed, modifier = Modifier.size(44.dp))
+                    }
+                    Text("${enrollmentSecondsLeft}s", style = MaterialTheme.typography.displayMedium, fontWeight = FontWeight.Bold, color = BrandRed)
                     Text(
                         "Hold tag close to the NFC antenna...",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
 
                     OutlinedButton(
                         onClick = { cancelEnrollment() },
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BrandRed),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Text("Cancel Enrollment", color = HondaRed)
+                        Text("Cancel Enrollment", color = BrandRed, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
-        }
-    }
-
-    // Navigation Bottom Bar
-    @Composable
-    private fun BottomNavBar(currentScreen: AppScreen, onSelect: (AppScreen) -> Unit) {
-        NavigationBar(
-            containerColor = SurfaceWhite,
-            contentColor = HondaRed
-        ) {
-            NavigationBarItem(
-                selected = currentScreen == AppScreen.HOME_RELAY,
-                onClick = { onSelect(AppScreen.HOME_RELAY) },
-                icon = { Text("⚡", fontSize = 18.sp) },
-                label = { Text("Home / Relay") },
-                colors = NavigationBarItemDefaults.colors(indicatorColor = SoftRedTint)
-            )
-            NavigationBarItem(
-                selected = currentScreen == AppScreen.REGISTERED_CARDS,
-                onClick = { onSelect(AppScreen.REGISTERED_CARDS) },
-                icon = { Text("🎴", fontSize = 18.sp) },
-                label = { Text("NFC Cards") },
-                colors = NavigationBarItemDefaults.colors(indicatorColor = SoftRedTint)
-            )
         }
     }
 
@@ -828,21 +1043,24 @@ class MainActivity : ComponentActivity() {
                         value = username,
                         onValueChange = { username = it },
                         label = { Text("Username") },
-                        singleLine = true
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp)
                     )
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text("Password") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation()
+                        visualTransformation = PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(14.dp)
                     )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = { onConfirm(username, password.toCharArray()) },
-                    colors = ButtonDefaults.buttonColors(containerColor = HondaRed)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandRed)
                 ) {
                     Text("Confirm")
                 }
@@ -888,7 +1106,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun connectSelectedDevice(device: android.bluetooth.BluetoothDevice) {
+    private fun connectSelectedDevice(device: BluetoothDevice) {
         if (!hasBluetoothPermission()) return
         closeConnection()
         authenticated = false
@@ -943,7 +1161,7 @@ class MainActivity : ComponentActivity() {
         isBusyState = true
         worker.execute {
             try {
-                val authResponse = authenticate(username, password, "AUTH")
+                val authResponse = authenticate(username, password)
                 password.fill('\u0000')
                 mainHandler.post {
                     isBusyState = false
@@ -1101,9 +1319,9 @@ class MainActivity : ComponentActivity() {
                 val response = client!!.command("ENROLL").first()
                 mainHandler.post {
                     isBusyState = false
-                    if (response == "OK ENROLL 30") {
+                    if (response.startsWith("OK ENROLL")) {
                         enrollmentActive = true
-                        enrollmentEndsAt = System.currentTimeMillis() + 30_000
+                        enrollmentEndsAt = System.currentTimeMillis() + 15_000
                         currentScreen = AppScreen.ENROLL_CARD
                         updateEnrollmentCountdown()
                     } else {
@@ -1177,7 +1395,7 @@ class MainActivity : ComponentActivity() {
                     val reauth = client!!.command("REAUTH $username $proof").first()
                     if (reauth != "OK REAUTH 60") throw ProtocolException(reauth)
                 }
-                if (password != null) password.fill('\u0000')
+                password?.fill('\u0000')
                 val response = client!!.command("REMOVE ${card.uid}").first()
                 if (response != "OK REMOVE") throw ProtocolException(response)
                 mainHandler.post { refreshController() }
@@ -1207,12 +1425,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun authenticate(username: String, password: CharArray, purpose: String): String {
+    private fun authenticate(username: String, password: CharArray): String {
         val challenge = requestChallenge()
         val verifier = FirmwareAuthentication.deriveVerifier(password, challenge.salt, challenge.iterations)
         return try {
-            val proof = FirmwareAuthentication.proof(verifier, challenge.nonce, username, purpose)
-            client!!.command("$purpose $username $proof").first()
+            val proof = FirmwareAuthentication.proof(verifier, challenge.nonce, username, "AUTH")
+            client!!.command("AUTH $username $proof").first()
         } finally {
             verifier.fill(0)
         }
@@ -1393,7 +1611,27 @@ class MainActivity : ComponentActivity() {
         val iterations: Int,
         val salt: ByteArray,
         val nonce: ByteArray
-    )
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (javaClass != other?.javaClass) return false
+
+            other as Challenge
+
+            if (iterations != other.iterations) return false
+            if (!salt.contentEquals(other.salt)) return false
+            if (!nonce.contentEquals(other.nonce)) return false
+
+            return true
+        }
+
+        override fun hashCode(): Int {
+            var result = iterations
+            result = 31 * result + salt.contentHashCode()
+            result = 31 * result + nonce.contentHashCode()
+            return result
+        }
+    }
 
     private class ProtocolException(val response: String) : IOException(response)
 
