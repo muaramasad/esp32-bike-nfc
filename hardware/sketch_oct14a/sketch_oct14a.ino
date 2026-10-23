@@ -54,9 +54,6 @@ const int           MAX_CARDS               = 20;
 const int           MAX_MASTER_CARDS        = 2;
 const char *FIRMWARE_VERSION = "1.0.0";
 
-const int PWM_RESOLUTION_BITS = 8;
-const int PWM_MAX_VALUE       = 255;      // full duty = constant HIGH = buzzer silent
-
 // ---------- Card storage ----------
 struct Card {
   uint8_t uidLength;   // 4 or 7 bytes
@@ -182,14 +179,14 @@ bool testRelayOutput() {
 // Buzzer
 // ====================================================
 
-// Silence the buzzer (constant HIGH)
+// Silence the buzzer
 void buzzerOff() {
-  ledcWrite(BUZZER_PIN, PWM_MAX_VALUE);
+  digitalWrite(BUZZER_PIN, HIGH); 
 }
 
-// Sound the buzzer (constant LOW = loudest)
+// Sound the buzzer
 void buzzerPlain() {
-  ledcWrite(BUZZER_PIN, 0);
+  digitalWrite(BUZZER_PIN, LOW); 
 }
 
 // Play one plain LOW-driven beep, then leave the buzzer silent for offMs.
@@ -434,9 +431,7 @@ void cancelEnrollMode() {
 
 // Start the PN532. Returns true if it answered.
 bool startNfcReader() {
-  if (!nfc.begin()) {
-    return false;
-  }
+  nfc.begin(); // No return value to check
 
   uint32_t firmwareVersion = nfc.getFirmwareVersion();
   if (!firmwareVersion) {
@@ -1251,9 +1246,6 @@ void setup() {
   relayOff();
 
   Serial.begin(115200);
-
-  ledcAttach(BUZZER_PIN, 2000, PWM_RESOLUTION_BITS);
-  buzzerOff();
 
   flashStorage.begin("bike", false);
   loadCardsFromFlash();
