@@ -6,6 +6,7 @@
     - Registered card   -> 1 beep, relay ON for 10 seconds, then OFF again.
     - Unregistered card -> 3 beeps, relay stays OFF.
     - Registered cards are saved in flash memory (kept after power loss), max 20.
+    - Odometer -> saved to flash, can be updated and read via Bluetooth app.
 
   Wiring:
     Relay  -> GPIO 23 (HIGH = relay ON)
@@ -17,7 +18,8 @@
 
   Bluetooth commands (newline):
     PING, HELLO, CHALLENGE, AUTH, REAUTH, SETCRED, STATUS, LIST,
-    RELAYON, ENROLL, CANCEL, REMOVE, SETMASTER, OTA_UPDATE, LOGOUT
+    RELAYON, ENROLL, CANCEL, REMOVE, SETMASTER, OTA_UPDATE, LOGOUT,
+    SETODO <value>, GETODO
 */
 
 #include <Wire.h>
@@ -31,6 +33,7 @@
 #include <mbedtls/md.h>
 #include <mbedtls/pkcs5.h>
 #include <esp_system.h>
+#include "config.h"
 
 // ---------- Pins ----------
 const int RELAY_PIN  = 23;
@@ -52,10 +55,7 @@ const unsigned long LOGIN_LOCKOUT_MAX_MS = 300000;
 const unsigned int PASSWORD_HASH_ITERATIONS = 10000;
 const int           MAX_CARDS               = 20;
 const int           MAX_MASTER_CARDS        = 2;
-const char *FIRMWARE_VERSION = "1.0.0";
-
-const int PWM_RESOLUTION_BITS = 8;
-const int PWM_MAX_VALUE       = 255;      // full duty = constant HIGH = buzzer silent
+const char *FIRMWARE_VERSION = "1.0.2"; // Incremented version for odometer update
 
 // ---------- Card storage ----------
 struct Card {
@@ -86,6 +86,9 @@ enum BluetoothLoginState {
 
 Card registeredCards[MAX_CARDS];
 int  registeredCardCount = 0;
+
+// ---------- Odometer State ----------
+unsigned long currentOdometer = 0;
 
 // ---------- Objects ----------
 Adafruit_PN532 nfc(-1, -1, &Wire);   // no IRQ / RESET pins wired
@@ -131,7 +134,7 @@ unsigned long nextEnrollBeepTime = 0;
 // ---------- Bluetooth state ----------
 String bluetoothInputLine = "";
 bool discardBluetoothLine = false;
-const char *BLUETOOTH_DEVICE_NAME = "honda-beat-secure-BT-dev";
+const char *BLUETOOTH_DEVICE_NAME = ENV_BT_NAME;
 const char *DEFAULT_USERNAME = "admin";
 const char *DEFAULT_PASSWORD = "admin";
 const size_t PASSWORD_SALT_LENGTH = 16;
@@ -182,14 +185,14 @@ bool testRelayOutput() {
 // Buzzer
 // ====================================================
 
-// Silence the buzzer (constant HIGH)
+// Silence the buzzer
 void buzzerOff() {
-  ledcWrite(BUZZER_PIN, PWM_MAX_VALUE);
+  digitalWrite(BUZZER_PIN, HIGH); 
 }
 
-// Sound the buzzer (constant LOW = loudest)
+// Sound the buzzer
 void buzzerPlain() {
-  ledcWrite(BUZZER_PIN, 0);
+  digitalWrite(BUZZER_PIN, LOW); 
 }
 
 // Play one plain LOW-driven beep, then leave the buzzer silent for offMs.
@@ -236,8 +239,18 @@ void updateEnrollBeep() {
 
 
 // ====================================================
-// Card storage (flash memory)
+// Storage (Flash Memory)
 // ====================================================
+
+// Load odometer value from flash
+void loadOdometerFromFlash() {
+  currentOdometer = flashStorage.getULong("odometer", 0);
+}
+
+// Save odometer value to flash
+void saveOdometerToFlash() {
+  flashStorage.putULong("odometer", currentOdometer);
+}
 
 // Convert bytes to uppercase hexadecimal text.
 void bytesToHex(const uint8_t *bytes, size_t byteCount, char *hexText) {
@@ -434,9 +447,7 @@ void cancelEnrollMode() {
 
 // Start the PN532. Returns true if it answered.
 bool startNfcReader() {
-  if (!nfc.begin()) {
-    return false;
-  }
+  nfc.begin(); // No return value to check
 
   uint32_t firmwareVersion = nfc.getFirmwareVersion();
   if (!firmwareVersion) {
@@ -733,7 +744,9 @@ void sendBluetoothStatus() {
   bluetoothSerial.print(" MUST_CHANGE=");
   bluetoothSerial.print(mustChangeDefaultPassword ? 1 : 0);
   bluetoothSerial.print(" ARMED_MS=");
-  bluetoothSerial.println(remainingArmedTimeMs);
+  bluetoothSerial.print(remainingArmedTimeMs);
+  bluetoothSerial.print(" ODOMETER=");
+  bluetoothSerial.println(currentOdometer);
 }
 
 void handleOtaPage() {
@@ -1060,6 +1073,7 @@ void handleBluetoothCommand(String commandLine) {
       bluetoothSerial.println("ERR ENROLL_ACTIVE");
     } else {
       relayOn();
+      beepOnce();
       relayIsOnTimerRunning = true;
       relayOffTime = millis() + RELAY_ON_DURATION_MS;
       bluetoothSerial.println("OK RELAY_ON 10");
@@ -1156,6 +1170,36 @@ void handleBluetoothCommand(String commandLine) {
     } else {
       setCardMaster(getCommandWord(commandLine, 1), getCommandWord(commandLine, 2));
     }
+  } else if (command == "SETODO" && wordCount == 2) {
+    // New command to set the odometer
+    if (bluetoothLoginState == BLUETOOTH_MUST_CHANGE_PASSWORD) {
+      bluetoothSerial.println("ERR MUST_CHANGE");
+    } else {
+      String odoStr = getCommandWord(commandLine, 1);
+      bool isNum = true;
+      for (int i = 0; i < odoStr.length(); i++) {
+        if (!isdigit(odoStr[i])) {
+          isNum = false;
+          break;
+        }
+      }
+      if (isNum) {
+        currentOdometer = (unsigned long)odoStr.toInt();
+        saveOdometerToFlash();
+        bluetoothSerial.print("OK SETODO ");
+        bluetoothSerial.println(currentOdometer);
+      } else {
+        bluetoothSerial.println("ERR BAD_ARG");
+      }
+    }
+  } else if (command == "GETODO" && wordCount == 1) {
+    // New command to read the odometer
+    if (bluetoothLoginState == BLUETOOTH_MUST_CHANGE_PASSWORD) {
+      bluetoothSerial.println("ERR MUST_CHANGE");
+    } else {
+        bluetoothSerial.print("OK GETODO ");
+        bluetoothSerial.println(currentOdometer);
+    }
   } else {
     bluetoothSerial.println("ERR UNKNOWN_CMD");
   }
@@ -1218,6 +1262,8 @@ void handleSerialCommand(String command) {
       Serial.print(registeredCards[i].isMaster ? " MASTER" : "");
       Serial.println();
     }
+    Serial.print("Odometer: ");
+    Serial.println(currentOdometer);
   } else if (command == "version") {
     Serial.print("Firmware version: ");
     Serial.println(FIRMWARE_VERSION);
@@ -1251,12 +1297,10 @@ void setup() {
 
   Serial.begin(115200);
 
-  ledcAttach(BUZZER_PIN, 2000, PWM_RESOLUTION_BITS);
-  buzzerOff();
-
   flashStorage.begin("bike", false);
   loadCardsFromFlash();
   loadCredentialsFromFlash();
+  loadOdometerFromFlash(); // Load odometer on startup
 
   Wire.begin(PN532_SDA, PN532_SCL);
   Wire.setClock(100000);   // stable I2C speed
@@ -1281,6 +1325,9 @@ void setup() {
   if (registeredCardCount == 0) {
     Serial.println("No cards yet: connect over Bluetooth and authenticate to enroll the first master card.");
   }
+  Serial.print("Odometer: ");
+  Serial.println(currentOdometer);
+
   Serial.println("USB command: list");
   Serial.print("Bluetooth SPP ready: ");
   Serial.println(BLUETOOTH_DEVICE_NAME);

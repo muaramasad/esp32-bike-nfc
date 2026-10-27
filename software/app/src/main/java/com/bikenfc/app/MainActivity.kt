@@ -62,10 +62,10 @@ import java.util.concurrent.Executors
 /* Theme: Brand Red Palette                                            */
 /* ------------------------------------------------------------------ */
 
-private val BrandRed = Color(0xFFD32F2F)
-private val BrandRedSoft = Color(0xFFFFEBEE)
-private val Ok = Color(0xFF2E7D32)
-private val OkSoft = Color(0xFFE8F5E9)
+internal val BrandRed = Color(0xFFD32F2F)
+internal val BrandRedSoft = Color(0xFFFFEBEE)
+internal val Ok = Color(0xFF2E7D32)
+internal val OkSoft = Color(0xFFE8F5E9)
 
 private val BeatColors = lightColorScheme(
     primary = BrandRed,
@@ -141,6 +141,7 @@ private fun SectionCard(
 enum class BeatTab(val label: String, val icon: ImageVector) {
     Relay("Relay", Icons.Default.PowerSettingsNew),
     Cards("NFC cards", Icons.Default.CreditCard),
+    Oil("Oil", Icons.Default.Build),
     About("About", Icons.Default.Info),
 }
 
@@ -294,8 +295,6 @@ fun HomeScreen(
     maxMasterCards: Int,
     onToggleRelay: () -> Unit,
     onRefresh: () -> Unit,
-    onOtaUpdate: () -> Unit,
-    otaEnabled: Boolean,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
     isRefreshing: Boolean = false,
@@ -357,17 +356,6 @@ fun HomeScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("Refresh status")
                 }
-                OutlinedButton(
-                    onClick = onOtaUpdate,
-                    enabled = otaEnabled && !isRefreshing,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) {
-                    Icon(Icons.Default.SystemUpdateAlt, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Update firmware")
-                }
             }
         }
     }
@@ -380,6 +368,8 @@ private fun AboutScreen(
     firmwareVersion: String?,
     protocolVersion: String?,
     appVersion: String,
+    onOtaUpdate: () -> Unit,
+    otaEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -404,6 +394,18 @@ private fun AboutScreen(
                 value = protocolVersion ?: if (connected) "Unknown" else "Not connected",
                 valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            OutlinedButton(
+                onClick = onOtaUpdate,
+                enabled = otaEnabled,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Default.SystemUpdateAlt, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Update firmware")
+            }
         }
         SectionCard("Application") {
             StatusRow(
@@ -505,6 +507,7 @@ private enum class AppScreen {
     CHANGE_CREDENTIALS,
     HOME_RELAY,
     REGISTERED_CARDS,
+    OIL_TRACKER,
     ABOUT,
     ENROLL_CARD
 }
@@ -686,6 +689,8 @@ class MainActivity : ComponentActivity() {
         mainHandler.removeCallbacks(autoRefreshRunnable)
     }
 
+    private lateinit var oilTrackerRepository: OilTrackerRepository
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(
@@ -699,6 +704,7 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+        oilTrackerRepository = OilTrackerRepository(this)
         bluetoothAdapter = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
         refreshBondedDevices()
 
@@ -742,17 +748,19 @@ class MainActivity : ComponentActivity() {
     private fun HondaBeatApp() {
         val selectedTab = when (currentScreen) {
             AppScreen.REGISTERED_CARDS -> BeatTab.Cards
+            AppScreen.OIL_TRACKER -> BeatTab.Oil
             AppScreen.ABOUT -> BeatTab.About
             else -> BeatTab.Relay
         }
 
         Scaffold(
             bottomBar = {
-                if (currentScreen in setOf(AppScreen.HOME_RELAY, AppScreen.REGISTERED_CARDS, AppScreen.ABOUT)) {
+                if (currentScreen in setOf(AppScreen.HOME_RELAY, AppScreen.REGISTERED_CARDS, AppScreen.OIL_TRACKER, AppScreen.ABOUT)) {
                     BeatBottomBar(selected = selectedTab) { tab ->
                         currentScreen = when (tab) {
                             BeatTab.Relay -> AppScreen.HOME_RELAY
                             BeatTab.Cards -> AppScreen.REGISTERED_CARDS
+                            BeatTab.Oil -> AppScreen.OIL_TRACKER
                             BeatTab.About -> AppScreen.ABOUT
                         }
                     }
@@ -794,18 +802,24 @@ class MainActivity : ComponentActivity() {
                         maxMasterCards = MAX_MASTER_CARDS,
                         onToggleRelay = { turnOnRelay() },
                         onRefresh = { refreshController() },
-                        onOtaUpdate = { otaFilePicker.launch(arrayOf("application/octet-stream", "application/*", "*/*")) },
-                        otaEnabled = authenticated && !mustChangePassword && connected && otaUiState == null,
                         onLogout = { logout() },
                         isRefreshing = isBusyState
                     )
                     AppScreen.REGISTERED_CARDS -> RegisteredCardsScreen()
+                    AppScreen.OIL_TRACKER -> OilTrackerScreen(
+                        repository = oilTrackerRepository,
+                        deviceName = connectedDeviceName ?: "honda-beat-secure-BT",
+                        connected = connected,
+                        onUpdateOdometerOnEsp32 = { newKm -> updateOdometerOnEsp32(newKm) },
+                    )
                     AppScreen.ABOUT -> AboutScreen(
                         deviceName = connectedDeviceName ?: "honda-beat-secure-BT",
                         connected = connected,
                         firmwareVersion = firmwareVersion,
                         protocolVersion = firmwareProtocolVersion,
-                        appVersion = BuildConfig.VERSION_NAME,
+                        appVersion = "0.1.0",
+                        onOtaUpdate = { otaFilePicker.launch(arrayOf("application/octet-stream", "application/*", "*/*")) },
+                        otaEnabled = authenticated && !mustChangePassword && connected && otaUiState == null,
                     )
                     AppScreen.ENROLL_CARD -> EnrollCardScreen()
                 }
@@ -1635,13 +1649,19 @@ class MainActivity : ComponentActivity() {
             try {
                 val statusLines = client!!.command("STATUS")
                 val listLines = client!!.command("LIST", listResponse = true)
+                val odoLines = try { client!!.command("GETODO") } catch (_: Exception) { null }
                 if (statusLines.firstOrNull()?.startsWith("ERR ") == true) throw ProtocolException(statusLines.first())
                 if (listLines.firstOrNull()?.startsWith("ERR ") == true) throw ProtocolException(listLines.first())
                 val parsedCards = parseCardList(listLines)
                 val status = statusLines.firstOrNull().orEmpty()
+                val odoValue = odoLines?.firstOrNull()?.let { OilCalculator.parseOdometerResponse(it) }
+
                 mainHandler.post {
                     if (!silent) isBusyState = false
                     updateStatusMetrics(status)
+                    if (odoValue != null && odoValue >= 0) {
+                        oilTrackerRepository.currentOdometerKm = odoValue
+                    }
                     cardsState.clear()
                     cardsState.addAll(parsedCards)
                     startAutoRefresh()
@@ -1654,6 +1674,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    private fun updateOdometerOnEsp32(newKm: Int) {
+        if (!authenticated || !connected) return
+        worker.execute {
+            try {
+                client?.command("SETODO $newKm")
+            } catch (_: Exception) {}
         }
     }
 
