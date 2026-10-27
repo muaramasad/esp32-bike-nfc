@@ -19,7 +19,7 @@
   Bluetooth commands (newline):
     PING, HELLO, CHALLENGE, AUTH, REAUTH, SETCRED, STATUS, LIST,
     RELAYON, ENROLL, CANCEL, REMOVE, SETMASTER, OTA_UPDATE, LOGOUT,
-    SETODO <value>, GETODO
+    SETODO <value>, GETODO, SETOIL <value>, GETOIL
 */
 
 #include <Wire.h>
@@ -55,7 +55,7 @@ const unsigned long LOGIN_LOCKOUT_MAX_MS = 300000;
 const unsigned int PASSWORD_HASH_ITERATIONS = 10000;
 const int           MAX_CARDS               = 20;
 const int           MAX_MASTER_CARDS        = 2;
-const char *FIRMWARE_VERSION = "1.0.2"; // Incremented version for odometer update
+const char *FIRMWARE_VERSION = "1.0.3"; // Incremented version for oil and timestamp updates
 
 // ---------- Card storage ----------
 struct Card {
@@ -70,6 +70,18 @@ struct CredentialData {
   uint8_t salt[16];
   uint8_t passwordHash[32];
   uint8_t mustChangePassword;
+};
+
+// ---------- Binary Struct Definitions ----------
+struct __attribute__((__packed__)) OdometerData {
+  uint32_t odoKm;        // 4 bytes
+  uint32_t timestampSec; // 4 bytes
+};
+
+struct __attribute__((__packed__)) OilRecord {
+  uint32_t odometerKm;    // 4 bytes
+  uint32_t timestampSec;  // 4 bytes
+  char notes[16];         // 16 bytes (up to 15 chars + '\0')
 };
 
 enum RegisterCardResult {
@@ -87,8 +99,10 @@ enum BluetoothLoginState {
 Card registeredCards[MAX_CARDS];
 int  registeredCardCount = 0;
 
-// ---------- Odometer State ----------
-unsigned long currentOdometer = 0;
+// ---------- State Variables ----------
+uint32_t currentOdometer = 0;
+uint32_t lastOdometerTimestamp = 0;
+OilRecord lastOilRecord = {0, 0, ""};
 
 // ---------- Objects ----------
 Adafruit_PN532 nfc(-1, -1, &Wire);   // no IRQ / RESET pins wired
@@ -242,14 +256,27 @@ void updateEnrollBeep() {
 // Storage (Flash Memory)
 // ====================================================
 
-// Load odometer value from flash
+// Load odometer and oil values from flash
 void loadOdometerFromFlash() {
-  currentOdometer = flashStorage.getULong("odometer", 0);
+  currentOdometer = flashStorage.getUInt("odometer", 0);
+  lastOdometerTimestamp = flashStorage.getUInt("odo_time", 0);
 }
 
-// Save odometer value to flash
 void saveOdometerToFlash() {
-  flashStorage.putULong("odometer", currentOdometer);
+  flashStorage.putUInt("odometer", currentOdometer);
+  flashStorage.putUInt("odo_time", lastOdometerTimestamp);
+}
+
+void loadOilFromFlash() {
+  if (flashStorage.getBytesLength("oil_record") == sizeof(OilRecord)) {
+    flashStorage.getBytes("oil_record", &lastOilRecord, sizeof(OilRecord));
+  } else {
+    memset(&lastOilRecord, 0, sizeof(OilRecord));
+  }
+}
+
+void saveOilToFlash() {
+  flashStorage.putBytes("oil_record", &lastOilRecord, sizeof(OilRecord));
 }
 
 // Convert bytes to uppercase hexadecimal text.
@@ -1170,36 +1197,99 @@ void handleBluetoothCommand(String commandLine) {
     } else {
       setCardMaster(getCommandWord(commandLine, 1), getCommandWord(commandLine, 2));
     }
-  } else if (command == "SETODO" && wordCount == 2) {
-    // New command to set the odometer
+  } else if (command == "SETODO" && (wordCount == 2 || wordCount == 3)) {
     if (bluetoothLoginState == BLUETOOTH_MUST_CHANGE_PASSWORD) {
       bluetoothSerial.println("ERR MUST_CHANGE");
     } else {
-      String odoStr = getCommandWord(commandLine, 1);
-      bool isNum = true;
-      for (int i = 0; i < odoStr.length(); i++) {
-        if (!isdigit(odoStr[i])) {
-          isNum = false;
-          break;
+      OdometerData newOdo;
+      String arg1 = getCommandWord(commandLine, 1);
+      
+      if (wordCount == 2 && arg1.length() == 16) {
+        // Hex binary input
+        if (hexToBytes(arg1, (uint8_t*)&newOdo, sizeof(OdometerData))) {
+            currentOdometer = newOdo.odoKm;
+            lastOdometerTimestamp = newOdo.timestampSec;
+            saveOdometerToFlash();
+            bluetoothSerial.print("OK SETODO ");
+            bluetoothSerial.println(arg1);
+        } else {
+            bluetoothSerial.println("ERR BAD_ARG");
         }
-      }
-      if (isNum) {
-        currentOdometer = (unsigned long)odoStr.toInt();
+      } else if (wordCount == 3) {
+        // Space-separated decimal fallback
+        String arg2 = getCommandWord(commandLine, 2);
+        currentOdometer = (uint32_t)arg1.toInt();
+        lastOdometerTimestamp = (uint32_t)arg2.toInt();
+        newOdo.odoKm = currentOdometer;
+        newOdo.timestampSec = lastOdometerTimestamp;
         saveOdometerToFlash();
+        
+        char hexOut[17];
+        bytesToHex((uint8_t*)&newOdo, sizeof(OdometerData), hexOut);
         bluetoothSerial.print("OK SETODO ");
-        bluetoothSerial.println(currentOdometer);
+        bluetoothSerial.println(hexOut);
       } else {
         bluetoothSerial.println("ERR BAD_ARG");
       }
     }
   } else if (command == "GETODO" && wordCount == 1) {
-    // New command to read the odometer
     if (bluetoothLoginState == BLUETOOTH_MUST_CHANGE_PASSWORD) {
       bluetoothSerial.println("ERR MUST_CHANGE");
     } else {
+        OdometerData odo;
+        odo.odoKm = currentOdometer;
+        odo.timestampSec = lastOdometerTimestamp;
+        char hexOut[17];
+        bytesToHex((uint8_t*)&odo, sizeof(OdometerData), hexOut);
         bluetoothSerial.print("OK GETODO ");
-        bluetoothSerial.println(currentOdometer);
+        bluetoothSerial.println(hexOut);
     }
+  } else if (command == "SETOIL" && (wordCount == 2 || wordCount == 4)) {
+      if (bluetoothLoginState == BLUETOOTH_MUST_CHANGE_PASSWORD) {
+          bluetoothSerial.println("ERR MUST_CHANGE");
+      } else {
+          String arg1 = getCommandWord(commandLine, 1);
+          
+          if (wordCount == 2 && arg1.length() == 48) {
+              // Hex binary input
+              if (hexToBytes(arg1, (uint8_t*)&lastOilRecord, sizeof(OilRecord))) {
+                  // Ensure string is null terminated just in case
+                  lastOilRecord.notes[15] = '\0'; 
+                  saveOilToFlash();
+                  bluetoothSerial.print("OK SETOIL ");
+                  bluetoothSerial.println(arg1);
+              } else {
+                  bluetoothSerial.println("ERR BAD_ARG");
+              }
+          } else if (wordCount == 4) {
+              // Space-separated fallback: SETOIL <odo> <time> <notes>
+              String arg2 = getCommandWord(commandLine, 2);
+              String arg3 = getCommandWord(commandLine, 3);
+              
+              lastOilRecord.odometerKm = (uint32_t)arg1.toInt();
+              lastOilRecord.timestampSec = (uint32_t)arg2.toInt();
+              memset(lastOilRecord.notes, 0, sizeof(lastOilRecord.notes));
+              strncpy(lastOilRecord.notes, arg3.c_str(), 15);
+              
+              saveOilToFlash();
+              
+              char hexOut[49];
+              bytesToHex((uint8_t*)&lastOilRecord, sizeof(OilRecord), hexOut);
+              bluetoothSerial.print("OK SETOIL ");
+              bluetoothSerial.println(hexOut);
+          } else {
+              bluetoothSerial.println("ERR BAD_ARG");
+          }
+      }
+  } else if (command == "GETOIL" && wordCount == 1) {
+      if (bluetoothLoginState == BLUETOOTH_MUST_CHANGE_PASSWORD) {
+          bluetoothSerial.println("ERR MUST_CHANGE");
+      } else {
+          char hexOut[49];
+          bytesToHex((uint8_t*)&lastOilRecord, sizeof(OilRecord), hexOut);
+          bluetoothSerial.print("OK GETOIL ");
+          bluetoothSerial.println(hexOut);
+      }
   } else {
     bluetoothSerial.println("ERR UNKNOWN_CMD");
   }
@@ -1262,8 +1352,22 @@ void handleSerialCommand(String command) {
       Serial.print(registeredCards[i].isMaster ? " MASTER" : "");
       Serial.println();
     }
+    Serial.println("--- Current Status ---");
     Serial.print("Odometer: ");
-    Serial.println(currentOdometer);
+    Serial.print(currentOdometer);
+    Serial.print(" km (Updated: ");
+    Serial.print(lastOdometerTimestamp);
+    Serial.println(")");
+    
+    Serial.println("--- Last Oil Change ---");
+    Serial.print("Odometer: ");
+    Serial.print(lastOilRecord.odometerKm);
+    Serial.print(" km (Time: ");
+    Serial.print(lastOilRecord.timestampSec);
+    Serial.println(")");
+    Serial.print("Notes: ");
+    Serial.println(lastOilRecord.notes[0] != '\0' ? lastOilRecord.notes : "N/A");
+    
   } else if (command == "version") {
     Serial.print("Firmware version: ");
     Serial.println(FIRMWARE_VERSION);
@@ -1300,7 +1404,8 @@ void setup() {
   flashStorage.begin("bike", false);
   loadCardsFromFlash();
   loadCredentialsFromFlash();
-  loadOdometerFromFlash(); // Load odometer on startup
+  loadOdometerFromFlash(); // Load odometer and timestamp on startup
+  loadOilFromFlash();      // Load oil record on startup
 
   Wire.begin(PN532_SDA, PN532_SCL);
   Wire.setClock(100000);   // stable I2C speed

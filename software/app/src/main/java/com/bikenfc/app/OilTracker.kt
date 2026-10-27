@@ -53,7 +53,8 @@ object OilCalculator {
         if (trimmed.startsWith("ERR ")) return null
         if (!trimmed.startsWith("OK GETODO ")) return null
         val valueStr = trimmed.removePrefix("OK GETODO ").trim()
-        return valueStr.toIntOrNull()
+        val firstWord = valueStr.split(' ').firstOrNull() ?: valueStr
+        return firstWord.toIntOrNull()
     }
 
     fun calculateStatus(
@@ -106,12 +107,26 @@ object OilCalculator {
     }
 }
 
-class OilTrackerRepository(context: Context) {
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("oil_tracker_prefs", Context.MODE_PRIVATE)
+class OilTrackerRepository(private val context: Context) {
+    private var currentScope: String = "global"
+    private var prefs: SharedPreferences =
+        context.getSharedPreferences("oil_tracker_prefs_$currentScope", Context.MODE_PRIVATE)
 
     private val currentOdometerKmState = mutableIntStateOf(prefs.getInt(KEY_CURRENT_ODOMETER, 0))
     private val lastOdometerUpdateMsState = mutableLongStateOf(prefs.getLong(KEY_LAST_ODOMETER_UPDATE_MS, 0L))
+
+    fun setDeviceScope(deviceAddressOrName: String?) {
+        val newScope = deviceAddressOrName?.trim()?.lowercase()?.replace(":", "")?.replace(" ", "_")
+            ?.takeIf { it.isNotBlank() } ?: "global"
+        if (currentScope == newScope) return
+
+        currentScope = newScope
+        prefs = context.getSharedPreferences("oil_tracker_prefs_$currentScope", Context.MODE_PRIVATE)
+
+        // Reload Compose state for new device scope
+        currentOdometerKmState.intValue = prefs.getInt(KEY_CURRENT_ODOMETER, 0)
+        lastOdometerUpdateMsState.longValue = prefs.getLong(KEY_LAST_ODOMETER_UPDATE_MS, 0L)
+    }
 
     var currentOdometerKm: Int
         get() = currentOdometerKmState.intValue

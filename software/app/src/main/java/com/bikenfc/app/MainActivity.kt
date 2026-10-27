@@ -817,7 +817,7 @@ class MainActivity : ComponentActivity() {
                         connected = connected,
                         firmwareVersion = firmwareVersion,
                         protocolVersion = firmwareProtocolVersion,
-                        appVersion = "0.1.0",
+                        appVersion = "0.1.3",
                         onOtaUpdate = { otaFilePicker.launch(arrayOf("application/octet-stream", "application/*", "*/*")) },
                         otaEnabled = authenticated && !mustChangePassword && connected && otaUiState == null,
                     )
@@ -1371,6 +1371,7 @@ class MainActivity : ComponentActivity() {
                 } catch (_: SecurityException) {}
                 newClient.connect(device)
                 connected = true
+                oilTrackerRepository.setDeviceScope(device.address)
                 val hello = newClient.command("HELLO").firstOrNull().orEmpty()
                 val deviceFirmware = try {
                     OtaProtocol.parseHelloResponse(hello)
