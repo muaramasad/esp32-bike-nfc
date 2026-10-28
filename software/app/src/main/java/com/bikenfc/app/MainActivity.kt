@@ -140,8 +140,9 @@ private fun SectionCard(
 
 enum class BeatTab(val label: String, val icon: ImageVector) {
     Relay("Relay", Icons.Default.PowerSettingsNew),
-    Cards("NFC cards", Icons.Default.CreditCard),
+    Cards("NFC", Icons.Default.CreditCard),
     Oil("Oil", Icons.Default.Build),
+    Trip("Trip", Icons.Default.DirectionsBike),
     About("About", Icons.Default.Info),
 }
 
@@ -508,6 +509,7 @@ private enum class AppScreen {
     HOME_RELAY,
     REGISTERED_CARDS,
     OIL_TRACKER,
+    TRIP_TRACKER,
     ABOUT,
     ENROLL_CARD
 }
@@ -690,6 +692,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private lateinit var oilTrackerRepository: OilTrackerRepository
+    private lateinit var tripRepository: TripRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -705,6 +708,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
         oilTrackerRepository = OilTrackerRepository(this)
+        tripRepository = TripRepository(this)
         bluetoothAdapter = getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
         refreshBondedDevices()
 
@@ -749,18 +753,20 @@ class MainActivity : ComponentActivity() {
         val selectedTab = when (currentScreen) {
             AppScreen.REGISTERED_CARDS -> BeatTab.Cards
             AppScreen.OIL_TRACKER -> BeatTab.Oil
+            AppScreen.TRIP_TRACKER -> BeatTab.Trip
             AppScreen.ABOUT -> BeatTab.About
             else -> BeatTab.Relay
         }
 
         Scaffold(
             bottomBar = {
-                if (currentScreen in setOf(AppScreen.HOME_RELAY, AppScreen.REGISTERED_CARDS, AppScreen.OIL_TRACKER, AppScreen.ABOUT)) {
+                if (currentScreen in setOf(AppScreen.HOME_RELAY, AppScreen.REGISTERED_CARDS, AppScreen.OIL_TRACKER, AppScreen.TRIP_TRACKER, AppScreen.ABOUT)) {
                     BeatBottomBar(selected = selectedTab) { tab ->
                         currentScreen = when (tab) {
                             BeatTab.Relay -> AppScreen.HOME_RELAY
                             BeatTab.Cards -> AppScreen.REGISTERED_CARDS
                             BeatTab.Oil -> AppScreen.OIL_TRACKER
+                            BeatTab.Trip -> AppScreen.TRIP_TRACKER
                             BeatTab.About -> AppScreen.ABOUT
                         }
                     }
@@ -812,12 +818,17 @@ class MainActivity : ComponentActivity() {
                         connected = connected,
                         onUpdateOdometerOnEsp32 = { newKm -> updateOdometerOnEsp32(newKm) },
                     )
+                    AppScreen.TRIP_TRACKER -> TripScreen(
+                        repository = tripRepository,
+                        deviceName = connectedDeviceName ?: "honda-beat-secure-BT",
+                        connected = connected,
+                    )
                     AppScreen.ABOUT -> AboutScreen(
                         deviceName = connectedDeviceName ?: "honda-beat-secure-BT",
                         connected = connected,
                         firmwareVersion = firmwareVersion,
                         protocolVersion = firmwareProtocolVersion,
-                        appVersion = "0.1.3",
+                        appVersion = "0.1.4",
                         onOtaUpdate = { otaFilePicker.launch(arrayOf("application/octet-stream", "application/*", "*/*")) },
                         otaEnabled = authenticated && !mustChangePassword && connected && otaUiState == null,
                     )
@@ -1372,6 +1383,7 @@ class MainActivity : ComponentActivity() {
                 newClient.connect(device)
                 connected = true
                 oilTrackerRepository.setDeviceScope(device.address)
+                tripRepository.setDeviceScope(device.address)
                 val hello = newClient.command("HELLO").firstOrNull().orEmpty()
                 val deviceFirmware = try {
                     OtaProtocol.parseHelloResponse(hello)

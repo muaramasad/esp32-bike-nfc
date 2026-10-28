@@ -184,8 +184,17 @@ class OilTrackerRepository(private val context: Context) {
     }
 
     fun deleteRecord(id: String) {
-        val records = getRecords().filterNot { it.id == id }
-        saveRecords(records)
+        val allRecords = getRecords()
+        val target = allRecords.find { it.id == id } ?: return
+        val remaining = allRecords.filterNot { it.id == id }
+        saveRecords(remaining)
+
+        if (target.odometerKm >= currentOdometerKm) {
+            val maxRemaining = remaining.maxOfOrNull { it.odometerKm }
+            if (maxRemaining != null) {
+                currentOdometerKm = maxRemaining
+            }
+        }
     }
 
     private fun saveRecords(records: List<OilChangeRecord>) {
