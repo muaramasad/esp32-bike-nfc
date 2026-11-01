@@ -180,6 +180,7 @@ fun LoginScreen(
     onUsernameChange: (String) -> Unit,
     onPasswordChange: (String) -> Unit,
     onSignIn: () -> Unit,
+    onSignInOffline: () -> Unit,
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
@@ -266,8 +267,19 @@ fun LoginScreen(
                     if (isLoading) {
                         CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
                     } else {
-                        Text("Sign In", fontWeight = FontWeight.SemiBold)
+                        Text("Connect & Sign In (Online)", fontWeight = FontWeight.SemiBold)
                     }
+                }
+                OutlinedButton(
+                    onClick = onSignInOffline,
+                    enabled = canSubmit,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Icon(Icons.Default.OfflinePin, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sign In Offline", fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -583,6 +595,8 @@ class MainActivity : ComponentActivity() {
     private var client: BluetoothSppClient? = null
     private var connected = false
     private var authenticated = false
+    private var isOfflineMode by mutableStateOf(false)
+    private var selectedDeviceAddress by mutableStateOf<String?>(null)
     private var mustChangePassword = false
     private var currentUsername = ""
     private var firmwareVersion by mutableStateOf<String?>(null)
@@ -789,6 +803,7 @@ class MainActivity : ComponentActivity() {
                         onUsernameChange = { loginUsername = it },
                         onPasswordChange = { loginPassword = it },
                         onSignIn = { login(loginUsername, loginPassword) },
+                        onSignInOffline = { loginOffline(loginUsername, loginPassword) },
                         onDisconnect = {
                             closeConnection()
                             currentScreen = AppScreen.DEVICE_SELECT
@@ -828,7 +843,7 @@ class MainActivity : ComponentActivity() {
                         connected = connected,
                         firmwareVersion = firmwareVersion,
                         protocolVersion = firmwareProtocolVersion,
-                        appVersion = "0.1.4",
+                        appVersion = "0.1.5",
                         onOtaUpdate = { otaFilePicker.launch(arrayOf("application/octet-stream", "application/*", "*/*")) },
                         otaEnabled = authenticated && !mustChangePassword && connected && otaUiState == null,
                     )
@@ -1013,7 +1028,30 @@ class MainActivity : ComponentActivity() {
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = BrandRed)
                 ) {
-                    Text("Connect to Controller", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                    Text("Connect & Sign In (Online)", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        if (selectedDeviceIndexState in bondedDevicesState.indices) {
+                            val dev = bondedDevicesState[selectedDeviceIndexState]
+                            selectedDeviceAddress = dev.address
+                            val name = try { dev.name } catch (_: SecurityException) { null } ?: dev.address
+                            connectedDeviceName = name
+                            oilTrackerRepository.setDeviceScope(dev.address)
+                            tripRepository.setDeviceScope(dev.address)
+                        }
+                        currentScreen = AppScreen.LOGIN
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Icon(Icons.Default.OfflinePin, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sign In Offline", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1412,7 +1450,7 @@ class MainActivity : ComponentActivity() {
 
     private fun login(username: String, passwordText: String) {
         if (!connected) {
-            showMessage("Connect to controller first.")
+            showMessage("Connect to controller first, or use Sign In Offline.")
             return
         }
         val password = passwordText.toCharArray()
@@ -1438,6 +1476,8 @@ class MainActivity : ComponentActivity() {
                         }
                         "OK AUTH AUTHED" -> {
                             mustChangePassword = false
+                            isOfflineMode = false
+                            cacheCredentialsLocally(username, passwordText)
                             currentScreen = AppScreen.HOME_RELAY
                             refreshController()
                         }
@@ -1451,6 +1491,64 @@ class MainActivity : ComponentActivity() {
                     showMessage(connectionError(exception))
                 }
             }
+        }
+    }
+
+    private fun loginOffline(username: String, passwordText: String) {
+        val deviceScope = selectedDeviceAddress ?: "global"
+        val prefs = getSharedPreferences("auth_cache_$deviceScope", MODE_PRIVATE)
+        val cachedHashHex = prefs.getString("cached_hash", null)
+        val cachedSaltHex = prefs.getString("cached_salt", null)
+        val cachedUser = prefs.getString("cached_user", "admin")
+
+        val password = passwordText.toCharArray()
+        try {
+            if (cachedHashHex != null && cachedSaltHex != null) {
+                val salt = with(FirmwareAuthentication) { cachedSaltHex.fromHex() }
+                val expectedHash = with(FirmwareAuthentication) { cachedHashHex.fromHex() }
+                val actualHash = FirmwareAuthentication.deriveVerifier(password, salt, 10000)
+                try {
+                    if (username == cachedUser && actualHash.contentEquals(expectedHash)) {
+                        authenticated = true
+                        isOfflineMode = true
+                        currentUsername = username
+                        currentScreen = AppScreen.HOME_RELAY
+                        showMessage("Signed in (Offline Mode).")
+                    } else {
+                        showMessage("Incorrect username or password.")
+                    }
+                } finally {
+                    actualHash.fill(0)
+                }
+            } else {
+                if (username == "admin" && passwordText == "admin") {
+                    authenticated = true
+                    isOfflineMode = true
+                    currentUsername = "admin"
+                    currentScreen = AppScreen.HOME_RELAY
+                    showMessage("Signed in (Offline Mode). Connect via Bluetooth when near your bike.")
+                } else {
+                    showMessage("Incorrect username or password. Connect via Bluetooth to sync credentials.")
+                }
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    private fun cacheCredentialsLocally(username: String, passwordText: String) {
+        val deviceScope = selectedDeviceAddress ?: "global"
+        val prefs = getSharedPreferences("auth_cache_$deviceScope", MODE_PRIVATE)
+        val salt = FirmwareAuthentication.randomSalt()
+        val hash = FirmwareAuthentication.deriveVerifier(passwordText.toCharArray(), salt, 10000)
+        try {
+            prefs.edit()
+                .putString("cached_user", username)
+                .putString("cached_salt", FirmwareAuthentication.toHex(salt))
+                .putString("cached_hash", FirmwareAuthentication.toHex(hash))
+                .apply()
+        } finally {
+            hash.fill(0)
         }
     }
 

@@ -172,14 +172,14 @@ class TripService : Service(), LocationListener {
         try {
             locationManager?.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
-                60000L, // every 1 minute
-                5f,    // 5 meters
+                1000L, // check every 1 sec
+                12f,   // min 12 meters movement
                 this
             )
             locationManager?.requestLocationUpdates(
                 LocationManager.NETWORK_PROVIDER,
-                60000L,
-                5f,
+                2000L,
+                12f,
                 this
             )
         } catch (_: SecurityException) {}
@@ -196,7 +196,39 @@ class TripService : Service(), LocationListener {
     }
 
     override fun onLocationChanged(location: Location) {
+        // 1. Filter out inaccurate GPS readings (error radius > 25m)
+        if (location.hasAccuracy() && location.accuracy > 25f) {
+            return
+        }
+
         val speedKmh = (location.speed * 3.6f).coerceAtLeast(0f)
+        val lastPoint = pointsState.lastOrNull()
+
+        if (lastPoint != null) {
+            val results = FloatArray(1)
+            Location.distanceBetween(
+                lastPoint.latitude, lastPoint.longitude,
+                location.latitude, location.longitude,
+                results
+            )
+            val distMeters = results[0]
+            val timeDiffSec = ((location.time - lastPoint.timestampMs) / 1000.0).coerceAtLeast(0.1)
+            val calcSpeedKmh = (distMeters / timeDiffSec) * 3.6
+
+            // 2. Hybrid Movement Filter: Require >= 12m distance AND speed >= 2.0 km/h
+            if (distMeters < 12f || (speedKmh < 2.0f && calcSpeedKmh < 2.0)) {
+                return
+            }
+
+            // 3. Teleportation Filter: Ignore impossible jumps (> 150 km/h)
+            if (calcSpeedKmh > 150.0) {
+                return
+            }
+
+            val addedKm = distMeters / 1000.0
+            distanceKmState.doubleValue += addedKm
+        }
+
         val newPoint = TripPoint(
             latitude = location.latitude,
             longitude = location.longitude,
@@ -204,18 +236,6 @@ class TripService : Service(), LocationListener {
             speedKmh = speedKmh,
             timestampMs = location.time
         )
-
-        val lastPoint = pointsState.lastOrNull()
-        if (lastPoint != null) {
-            val results = FloatArray(1)
-            Location.distanceBetween(
-                lastPoint.latitude, lastPoint.longitude,
-                newPoint.latitude, newPoint.longitude,
-                results
-            )
-            val addedKm = (results[0] / 1000.0).coerceAtLeast(0.0)
-            distanceKmState.doubleValue += addedKm
-        }
 
         pointsState.add(newPoint)
         updateNotification("Trip Active: %.2f km".format(distanceKmState.doubleValue))
@@ -270,6 +290,38 @@ class TripService : Service(), LocationListener {
     }
 }
 
+private fun createMapMarkerDrawable(context: Context, label: String, backgroundColor: Int): android.graphics.drawable.BitmapDrawable {
+    val density = context.resources.displayMetrics.density
+    val width = (42 * density).toInt()
+    val height = (42 * density).toInt()
+    val bitmap = android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+
+    val bgPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = backgroundColor
+        style = android.graphics.Paint.Style.FILL
+    }
+    canvas.drawCircle(width / 2f, height / 2f, width / 2f - (2 * density), bgPaint)
+
+    val borderPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 2.5f * density
+    }
+    canvas.drawCircle(width / 2f, height / 2f, width / 2f - (2 * density), borderPaint)
+
+    val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 9.5f * density
+        typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+        textAlign = android.graphics.Paint.Align.CENTER
+    }
+    val textY = (height / 2f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
+    canvas.drawText(label, width / 2f, textY, textPaint)
+
+    return android.graphics.drawable.BitmapDrawable(context.resources, bitmap)
+}
+
 @Composable
 fun OsmMapView(
     points: List<TripPoint>,
@@ -300,18 +352,23 @@ fun OsmMapView(
                 }
                 mapView.overlays.add(polyline)
 
+                val greenColor = android.graphics.Color.parseColor("#2E7D32")
+                val redColor = android.graphics.Color.parseColor("#D32F2F")
+
                 val startMarker = org.osmdroid.views.overlay.Marker(mapView).apply {
                     position = geoPoints.first()
-                    title = "Start"
-                    setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_BOTTOM)
+                    title = "Start Location"
+                    icon = createMapMarkerDrawable(context, "START", greenColor)
+                    setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_CENTER)
                 }
                 mapView.overlays.add(startMarker)
 
                 if (points.size > 1) {
                     val endMarker = org.osmdroid.views.overlay.Marker(mapView).apply {
                         position = geoPoints.last()
-                        title = "Finish"
-                        setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_BOTTOM)
+                        title = "Stop Location"
+                        icon = createMapMarkerDrawable(context, "STOP", redColor)
+                        setAnchor(org.osmdroid.views.overlay.Marker.ANCHOR_CENTER, org.osmdroid.views.overlay.Marker.ANCHOR_CENTER)
                     }
                     mapView.overlays.add(endMarker)
                 }
@@ -359,9 +416,13 @@ fun TripScreen(
         elapsedSeconds % 60
     )
 
-    val avgSpeed = if (elapsedSeconds > 0) {
-        (currentDistanceKm / (elapsedSeconds / 3600.0)).coerceAtLeast(0.0)
-    } else 0.0
+    val movingLivePoints = livePoints.filter { it.speedKmh >= 2.0f }
+    val avgSpeed = if (movingLivePoints.isNotEmpty()) {
+        movingLivePoints.map { it.speedKmh.toDouble() }.average()
+    } else {
+        val elapsedHours = elapsedSeconds / 3600.0
+        if (elapsedHours > 0) currentDistanceKm / elapsedHours else 0.0
+    }
 
     Column(
         modifier = modifier
@@ -426,8 +487,13 @@ fun TripScreen(
                             val endTime = System.currentTimeMillis()
                             val pointsList = livePoints.toList()
                             val totalDist = currentDistanceKm
-                            val durationHours = (endTime - startTimeMs) / (1000.0 * 3600.0)
-                            val finalAvgSpeed = if (durationHours > 0) totalDist / durationHours else 0.0
+                            val movingPoints = pointsList.filter { it.speedKmh >= 2.0f }
+                            val finalAvgSpeed = if (movingPoints.isNotEmpty()) {
+                                movingPoints.map { it.speedKmh.toDouble() }.average()
+                            } else {
+                                val durationHours = (endTime - startTimeMs) / (1000.0 * 3600.0)
+                                if (durationHours > 0) totalDist / durationHours else 0.0
+                            }
 
                             val newTrip = TripRecord(
                                 startTimeMs = startTimeMs,
