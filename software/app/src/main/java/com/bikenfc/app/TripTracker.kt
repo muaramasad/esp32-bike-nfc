@@ -580,6 +580,9 @@ fun TripScreen(
                                 )
                             }
                             Row {
+                                IconButton(onClick = { GpxExporter.shareGpxFile(context, trip) }) {
+                                    Icon(Icons.Default.Share, contentDescription = "Export GPX", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 IconButton(onClick = { selectedSummaryTrip = trip }) {
                                     Icon(Icons.Default.Map, contentDescription = "View Map", tint = BrandRed)
                                 }
@@ -654,11 +657,22 @@ fun TripScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = { selectedSummaryTrip = null },
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandRed)
-                ) {
-                    Text("Close")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { GpxExporter.shareGpxFile(context, trip) },
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Share, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Export GPX")
+                    }
+                    Button(
+                        onClick = { selectedSummaryTrip = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandRed),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Close")
+                    }
                 }
             }
         )
